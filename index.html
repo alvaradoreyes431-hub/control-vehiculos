@@ -157,11 +157,14 @@ td .row{gap:4px;flex-wrap:nowrap}
         <input class="otro" id="departamento_o" placeholder="Especifique departamento">
       </label>
       <label class="f">Licencia de Conducir<input id="licencia" placeholder="No. de Licencia"></label>
+      <label class="f">Placa / Matrícula <span class="req">*</span>
+        <select id="placa" data-lista="placas" data-ph="-- Seleccione Placa --"></select>
+        <input class="otro" id="placa_o" placeholder="Especifique placa" autocapitalize="characters">
+      </label>
       <label class="f">Vehículo / Tipo <span class="req">*</span>
         <select id="vehiculo" data-lista="vehiculos" data-ph="-- Seleccione Vehículo --"></select>
         <input class="otro" id="vehiculo_o" placeholder="Especifique vehículo/modelo">
       </label>
-      <label class="f">Placa / Matrícula <span class="req">*</span><input id="placa" placeholder="P-123XYZ" autocapitalize="characters"></label>
       <label class="f">Kilometraje / Millaje <span class="req">*</span><input id="km" type="number" inputmode="numeric" min="0" placeholder="Ej. 45000"></label>
       <label class="f">Nivel de Combustible
         <select id="combustible">
@@ -415,13 +418,21 @@ async function estadoNube(){
 }
 
 /* ---------- listas desplegables (editables con "Otro") ---------- */
+// placa -> tipo de vehículo (al elegir la placa se llena el vehículo)
+const FLOTA = {
+  C196CDJ:'Panel', C643CDQ:'Panel', C580CBZ:'Panel', P546KXY:'Pick up', C712BXR:'Camión', C497BZN:'Camión', P895FPZ:'Pick up', C703CBS:'Panel',
+  P199JNW:'Pick up', P421LTV:'Pick up', P547KXY:'Pick up', P092JZL:'Pick up', CAT:'Montacarga', YALE:'Montacarga', P613FBL:'Pick up', P052LVX:'Pick up',
+  P023LKG:'Panel', P944LGB:'Pick up', P548KXY:'Pick up', P911FFX:'Panel', C037BTS:'Panel', C513BLK:'Camión', M103JQY:'Moto', M301LYM:'Moto', P307FFY:'Panel'
+};
 const LISTAS_BASE = {
   responsables: ['Reyes','Erick'],
-  conductores: ['Silas','Eraldo','Luis Sum','David Gomez','Daniel Calderón','Brando','Dariel','Dorian','Jose M','Ervin','Oswaldo','Kevin','Bryan Sig','Roger','Reyes','Danny H','Mario','Luis Soma','Edson','Noe','Erick Romero','Lucas'],
+  conductores: ['Silas','Eraldo','Luis Sum','David Gomez','Daniel Calderón','Brando','Dariel','Dorian','Jose M','Ervin','Oswaldo','Kevin','Bryan Sig','Roger','Reyes','Danny H','Mario','Luis Soma','Edson','Noe','Erick Romero','Lucas','Ludwing','Rolando','Wilson'],
   departamentos: ['Rutero Ventas','Rutero Entregas'],
-  vehiculos: ['Pick up','Panel','Camión','Moto']
+  vehiculos: ['Pick up','Panel','Camión','Moto','Montacarga'],
+  placas: Object.keys(FLOTA)
 };
-const cargarLista = k => { try { const v = JSON.parse(localStorage.getItem('lista2_'+k)); if(Array.isArray(v)) return v; } catch(e){} return LISTAS_BASE[k].slice(); };
+// lista base + lo que este equipo agregó con "Otro"
+const cargarLista = k => { const base = LISTAS_BASE[k].slice(); try { const v = JSON.parse(localStorage.getItem('lista2_'+k)); if(Array.isArray(v)){ const ya = new Set(base.map(x=>x.toLowerCase())); return base.concat(v.filter(x => !ya.has(String(x).toLowerCase()))); } } catch(e){} return base; };
 const guardarLista = (k, arr) => { try { localStorage.setItem('lista2_'+k, JSON.stringify(arr)); } catch(e){} };
 function llenarSelect(sel){
   const k = sel.dataset.lista, val = sel.value;
@@ -432,10 +443,14 @@ $$('select[data-lista]').forEach(sel => {
   llenarSelect(sel);
   sel.addEventListener('change', () => { const o = $('#'+sel.id+'_o'); o.classList.toggle('on', sel.value==='__otro'); if(sel.value==='__otro') o.focus(); });
 });
+$('#placa').addEventListener('change', () => {
+  const v = $('#vehiculo'); v.value = FLOTA[$('#placa').value] || ''; v.dispatchEvent(new Event('change'));
+  if(v.value) v.classList.remove('err'); if($('#placa').value) $('#placa').classList.remove('err');
+});
 function valorLista(id){
   const sel = $('#'+id);
   if(sel.value !== '__otro') return sel.value;
-  const v = $('#'+id+'_o').value.trim();
+  let v = $('#'+id+'_o').value.trim(); if(id === 'placa') v = v.toUpperCase();
   if(v){ const k = sel.dataset.lista, arr = cargarLista(k); if(!arr.some(x=>x.toLowerCase()===v.toLowerCase())){ arr.push(v); guardarLista(k, arr); } }
   return v;
 }
@@ -602,10 +617,9 @@ $('#frm').addEventListener('submit', async e => {
   const faltan = [];
   const marcar = (el, nombre) => { el.classList.add('err'); faltan.push(nombre); };
   if(!$('#fecha').value) marcar($('#fecha'), 'Fecha');
-  [['responsable','Responsable'],['conductor','Conductor'],['vehiculo','Vehículo']].forEach(([id, nom]) => {
+  [['responsable','Responsable'],['conductor','Conductor'],['placa','Placa'],['vehiculo','Vehículo']].forEach(([id, nom]) => {
     const s = $('#'+id); if(!s.value) marcar(s, nom); else if(s.value==='__otro' && !$('#'+id+'_o').value.trim()) marcar($('#'+id+'_o'), nom);
   });
-  if(!$('#placa').value.trim()) marcar($('#placa'), 'Placa');
   if($('#km').value==='' || +$('#km').value < 0) marcar($('#km'), 'Kilometraje');
   const check = ITEMS.map((_,i)=>document.querySelector(`input[name=c${i}]:checked`)?.value || '');
   const sinRev = check.map((v,i)=>v?null:i).filter(i=>i!=null);
@@ -618,7 +632,7 @@ $('#frm').addEventListener('submit', async e => {
     id: nuevoId(), sync: 'pendiente', creado: new Date().toISOString(),
     fecha: $('#fecha').value, tipo: $('#tipo').value,
     responsable: valorLista('responsable'), conductor: valorLista('conductor'), departamento: valorLista('departamento'),
-    licencia: $('#licencia').value.trim(), vehiculo: valorLista('vehiculo'), placa: $('#placa').value.trim().toUpperCase(),
+    licencia: $('#licencia').value.trim(), vehiculo: valorLista('vehiculo'), placa: valorLista('placa'),
     km: +$('#km').value, combustible: $('#combustible').value,
     checklist: Object.fromEntries(ITEMS.map((it,i)=>[it, check[i]])),
     marcas: marcas.map(m=>({...m})), obs: $('#obs').value.trim(),
