@@ -364,7 +364,7 @@ const DB = (() => {
 })();
 
 /* ---------- nube: Google Sheets (vía Google Apps Script) ---------- */
-const API_POR_DEFECTO = '';  // enlace de la aplicación web de Apps Script
+const API_POR_DEFECTO = 'https://script.google.com/macros/s/AKfycbzygwvxzzWjY3LQl1p-tteaBNrVT0OIISJ5xOWWF3GrVgYQ69VXvZOea6C2UPphcsSneQ/exec';  // enlace de la aplicación web de Apps Script
 const CLAVE = 'cv-V0BYBX1ZZIipGJKrn_pjTMuF';
 const apiUrl = () => { try { return localStorage.getItem('api_url') || API_POR_DEFECTO; } catch(e){ return API_POR_DEFECTO; } };
 const driveImg = id => 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w1200';
