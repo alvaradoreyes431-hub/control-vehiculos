@@ -319,6 +319,14 @@ td .row{gap:4px;flex-wrap:nowrap}
 
 <div id="toast" role="status"></div>
 
+<!-- Aviso fijo cuando faltan datos -->
+<div id="avisoFalta" role="alert" hidden style="position:fixed;left:12px;right:12px;bottom:12px;z-index:60;max-width:640px;max-height:60vh;overflow:auto;margin:0 auto;background:#b42318;color:#fff;border-radius:12px;padding:14px 16px;box-shadow:0 8px 28px rgba(0,0,0,.35)">
+  <b style="font-size:18px">NO SE GUARDÓ el registro</b>
+  <p style="margin:6px 0 0">Falta completar lo marcado en rojo:</p>
+  <ul id="avisoLista" style="margin:4px 0 10px;padding-left:20px"></ul>
+  <button type="button" class="btn" id="cerrarAviso">Entendido</button>
+</div>
+
 <script>
 {
 /* ---------- utilidades ---------- */
@@ -573,7 +581,10 @@ crearFirma('firmaE'); crearFirma('firmaR');
 $$('[data-limpiar]').forEach(b => b.onclick = () => firmas[b.dataset.limpiar].limpiar());
 
 /* ---------- formulario ---------- */
+function avisarFaltan(faltan){ $('#avisoLista').innerHTML = faltan.map(f=>`<li>${esc(f)}</li>`).join(''); $('#avisoFalta').hidden = !faltan.length; }
+$('#cerrarAviso').onclick = () => avisarFaltan([]);
 function limpiarForm(){
+  avisarFaltan([]);
   $('#frm').reset(); $('#fecha').value = ahoraLocal();
   $$('.otro').forEach(o=>o.classList.remove('on')); $$('.err').forEach(x=>x.classList.remove('err'));
   marcas = []; fotos = []; renderMarcas(); renderFotos(); firmas.firmaE.limpiar(); firmas.firmaR.limpiar(); contar();
@@ -601,7 +612,7 @@ $('#frm').addEventListener('submit', async e => {
   sinRev.forEach(i=>$('#it'+i).classList.add('err')); if(sinRev.length) faltan.push(sinRev.length+' ítem(s) del checklist');
   if(firmas.firmaE.vacia()){ $('#firmaE').classList.add('err'); faltan.push('Firma de quien entrega'); }
   if(firmas.firmaR.vacia()){ $('#firmaR').classList.add('err'); faltan.push('Firma del receptor'); }
-  if(faltan.length){ toast('Falta completar: ' + faltan.join(', '), true); $('.err')?.scrollIntoView({behavior:'smooth', block:'center'}); return; }
+  if(faltan.length){ avisarFaltan(faltan); $('.err')?.scrollIntoView({behavior:'smooth', block:'center'}); return; }
 
   const reg = {
     id: nuevoId(), sync: 'pendiente', creado: new Date().toISOString(),
