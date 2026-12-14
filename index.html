@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Control de Entregas de Vehículos</title>
+<style>
+:root{--bg:#f3f5f8;--card:#fff;--ink:#16202c;--muted:#5d6b7b;--line:#d9dfe7;--pri:#0b4f8a;--pri2:#e6eef7;--ok:#1d7a3e;--okbg:#e3f4e8;--bad:#b42318;--badbg:#fde8e6;--acc:#f2a900}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+header{background:var(--pri);color:#fff;padding:18px 16px}
+header h1{margin:0;font-size:clamp(22px,4vw,30px);line-height:1.15}
+header p{margin:4px 0 0;opacity:.85;font-size:14px}
+nav{display:flex;gap:6px;flex-wrap:wrap;background:#083b68;padding:8px 16px;position:sticky;top:0;z-index:20}
+nav button{background:transparent;color:#cfe0f2;border:0;padding:10px 14px;border-radius:8px;font:inherit;font-weight:600;cursor:pointer;min-height:44px}
+nav button.on{background:#fff;color:var(--pri)}
+nav .nube{margin-left:auto;font-weight:500;font-size:14px;color:#fff;border:1px solid rgba(255,255,255,.35)}
+nav .nube.ok{border-color:#7fd99a}nav .nube.pend{border-color:var(--acc);color:#ffd970}
+.tag.nb{background:#e6eef7;color:#0b4f8a}.tag.pe{background:#fff4d6;color:#8a5a00}
+main{max-width:1100px;margin:0 auto;padding:16px}
+section.vista{display:none}section.vista.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+.card h2{margin:0 0 14px;font-size:19px;color:var(--pri)}
+.card h3{margin:16px 0 8px;font-size:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px}
+label.f{display:flex;flex-direction:column;gap:4px;font-size:14px;font-weight:600;color:var(--muted)}
+label.f .req{color:var(--bad)}
+input,select,textarea{font:inherit;font-size:16px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--ink);width:100%;min-height:44px}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:3px solid #7fb2e5;outline-offset:1px}
+textarea{min-height:100px;resize:vertical}
+.otro{display:none;margin-top:6px}.otro.on{display:block}
+.err{border-color:var(--bad)!important;background:var(--badbg)!important}
+.chk{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:8px}
+.item{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;flex-wrap:wrap}
+.item span{font-size:15px}
+.seg{display:flex;gap:4px}
+.seg label{cursor:pointer}
+.seg input{position:absolute;opacity:0;width:1px;height:1px}
+.seg b{display:inline-block;padding:8px 10px;border:1px solid var(--line);border-radius:6px;font-size:13px;font-weight:600;min-width:80px;text-align:center;color:var(--muted)}
+.seg input:focus-visible+b{outline:3px solid #7fb2e5}
+.seg input.si:checked+b{background:var(--okbg);border-color:var(--ok);color:var(--ok)}
+.seg input.no:checked+b{background:var(--badbg);border-color:var(--bad);color:var(--bad)}
+.item.err{border-color:var(--bad)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;font:inherit;font-weight:600;padding:10px 16px;border-radius:8px;border:1px solid var(--pri);background:#fff;color:var(--pri);cursor:pointer;min-height:44px;text-decoration:none}
+.btn.p{background:var(--pri);color:#fff}
+.btn.d{border-color:var(--bad);color:var(--bad)}
+.btn.s{padding:6px 10px;min-height:36px;font-size:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.diag{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+@media(max-width:700px){.diag{grid-template-columns:1fr}}
+.carwrap{position:relative;border:1px dashed var(--line);border-radius:10px;background:#fafbfc;touch-action:manipulation}
+.carwrap svg{display:block;width:100%;height:auto;cursor:crosshair}
+.hint{font-size:13px;color:var(--muted);margin:6px 0}
+.danos{list-style:none;margin:8px 0 0;padding:0;font-size:14px}
+.danos li{display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--line)}
+.danos li input{min-height:36px;padding:6px}
+.num{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--bad);color:#fff;font-size:12px;font-weight:700;flex:none}
+.fotos{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin-top:12px}
+.foto{position:relative;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#000}
+.foto img{display:block;width:100%;height:120px;object-fit:cover}
+.foto button{position:absolute;top:4px;right:4px;background:rgba(180,35,24,.9);color:#fff;border:0;border-radius:6px;width:32px;height:32px;cursor:pointer;font-size:18px}
+.foto input{width:100%;border:0;border-radius:0;font-size:13px;min-height:34px;padding:6px}
+.file{position:relative;overflow:hidden}
+.file input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.firmas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px}
+.firma canvas{width:100%;height:180px;border:1px solid var(--line);border-radius:8px;background:#fff;touch-action:none;display:block}
+.firma p{margin:0 0 6px;font-weight:600}
+.acciones{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+.tbl{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{background:var(--pri2);color:var(--pri);white-space:nowrap}
+td .row{gap:4px;flex-wrap:nowrap}
+.tag{display:inline-block;padding:2px 8px;border-radius:12px;font-size:12px;font-weight:700}
+.tag.ok{background:var(--okbg);color:var(--ok)}.tag.bad{background:var(--badbg);color:var(--bad)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.stat{background:var(--pri2);border-radius:10px;padding:12px}
+.stat b{display:block;font-size:28px;color:var(--pri);line-height:1.1}
+.stat span{font-size:13px;color:var(--muted)}
+.modal{position:fixed;inset:0;background:rgba(10,20,30,.6);display:none;align-items:flex-start;justify-content:center;padding:16px;z-index:50;overflow:auto}
+.modal.on{display:flex}
+.mbox{background:#fff;border-radius:12px;width:min(900px,100%);padding:16px;position:relative}
+.mhead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.mhead h2{margin:0;font-size:18px}
+.x{background:none;border:0;font-size:28px;cursor:pointer;width:44px;height:44px;color:var(--muted)}
+#video{width:100%;max-height:60vh;background:#000;border-radius:8px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#16202c;color:#fff;padding:12px 18px;border-radius:10px;z-index:99;display:none;max-width:90vw;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+#toast.on{display:block}#toast.bad{background:var(--bad)}
+/* reporte */
+.rep{font-size:13px;color:#000}
+.rep h1{font-size:20px;margin:0}
+.rep h3{font-size:14px;margin:14px 0 6px;padding:4px 8px;background:#e6eef7;color:#0b4f8a}
+.rep .cab{display:flex;justify-content:space-between;border-bottom:2px solid #0b4f8a;padding-bottom:8px;margin-bottom:8px;gap:10px;flex-wrap:wrap}
+.rep .dg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 12px}
+.rep .dg div{border-bottom:1px dotted #ccc;padding:2px 0}
+.rep .dg small{display:block;color:#666;font-size:11px}
+.rep table{font-size:12px}.rep td,.rep th{padding:3px 6px}
+.rep .cl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px}
+.rep .fts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.rep .fts img{width:100%;height:150px;object-fit:cover;border:1px solid #ccc}
+.rep .fts figure{margin:0}.rep .fts figcaption{font-size:11px}
+.rep .fr{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:16px}
+.rep .fr img{width:100%;height:110px;object-fit:contain;border-bottom:1px solid #000}
+.rep .fr p{text-align:center;margin:4px 0}
+.rep .dsvg{max-width:340px}
+@media(max-width:600px){.rep .dg{grid-template-columns:1fr 1fr}.rep .cl{grid-template-columns:1fr}}
+@media print{
+  body{background:#fff}
+  body>*:not(#modalRep){display:none!important}
+  #modalRep{position:static;display:block!important;padding:0;background:#fff}
+  #modalRep .mbox{width:100%;padding:0;border-radius:0}
+  #modalRep .mhead{display:none}
+  .rep .fts img{height:130px}
+  .rep h3{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .rep figure,.rep .fr,.rep table tr{break-inside:avoid}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Control de Entregas de Vehículos</h1>
+  <p>Checklist, evidencias fotográficas, asignaciones y reportes</p>
+</header>
+<nav>
+  <button data-v="nuevo" class="on">Nuevo Checklist</button>
+  <button data-v="historial">Historial / Asignaciones</button>
+  <button data-v="reporte">Reporte Excel</button>
+  <button id="nube" class="nube" title="Sincronizar con Google Sheets">Nube: sin configurar</button>
+</nav>
+
+<main>
+<!-- ============ NUEVO CHECKLIST ============ -->
+<section class="vista on" id="v-nuevo">
+<form id="frm" novalidate>
+  <div class="card">
+    <h2>Datos de Asignación y Vehículo</h2>
+    <div class="grid">
+      <label class="f">Fecha y Hora <span class="req">*</span><input type="datetime-local" id="fecha" required></label>
+      <label class="f">Tipo de Evento
+        <select id="tipo">
+          <option>Entrega / Asignación</option>
+          <option>Devolución / Recepción</option>
+          <option>Salida a Mantenimiento</option>
+        </select>
+      </label>
+      <label class="f">Responsable de Entrega <span class="req">*</span>
+        <select id="responsable" data-lista="responsables" data-ph="-- Seleccione Responsable --"></select>
+        <input class="otro" id="responsable_o" placeholder="Especifique responsable">
+      </label>
+      <label class="f">Conductor Asignado / Recibe <span class="req">*</span>
+        <select id="conductor" data-lista="conductores" data-ph="-- Seleccione Conductor --"></select>
+        <input class="otro" id="conductor_o" placeholder="Especifique conductor">
+      </label>
+      <label class="f">Departamento / Área
+        <select id="departamento" data-lista="departamentos" data-ph="-- Seleccione Departamento --"></select>
+        <input class="otro" id="departamento_o" placeholder="Especifique departamento">
+      </label>
+      <label class="f">Licencia de Conducir<input id="licencia" placeholder="No. de Licencia"></label>
+      <label class="f">Vehículo / Tipo <span class="req">*</span>
+        <select id="vehiculo" data-lista="vehiculos" data-ph="-- Seleccione Vehículo --"></select>
+        <input class="otro" id="vehiculo_o" placeholder="Especifique vehículo/modelo">
+      </label>
+      <label class="f">Placa / Matrícula <span class="req">*</span><input id="placa" placeholder="P-123XYZ" autocapitalize="characters"></label>
+      <label class="f">Kilometraje / Millaje <span class="req">*</span><input id="km" type="number" inputmode="numeric" min="0" placeholder="Ej. 45000"></label>
+      <label class="f">Nivel de Combustible
+        <select id="combustible">
+          <option>Lleno (F)</option><option>3/4</option><option>1/2</option><option>1/4</option><option>Reserva (E)</option>
+        </select>
+      </label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Inspección y Checklist de Accesorios y Estado</h2>
+    <div class="row" style="margin-bottom:8px">
+      <button type="button" class="btn s" id="todoSi">Marcar todo Si/Bueno / Limpio</button>
+      <span class="hint" id="cuenta"></span>
+    </div>
+    <div id="checklist"></div>
+  </div>
+
+  <div class="card">
+    <h2>Observaciones de Carrocería / Estado Físico</h2>
+    <div class="diag">
+      <div>
+        <h3 style="margin-top:0">Diagrama de Referencia de Vehículo</h3>
+        <p class="hint">Toque el diagrama para marcar golpes o rayones. Cada marca se numera.</p>
+        <div class="carwrap"><svg id="car" viewBox="0 0 300 420" role="img" aria-label="Diagrama del vehículo visto desde arriba"></svg></div>
+        <div class="row" style="margin-top:8px">
+          <button type="button" class="btn s" id="deshacerMarca">Deshacer última marca</button>
+          <button type="button" class="btn s d" id="borrarMarcas">Borrar marcas</button>
+        </div>
+      </div>
+      <div>
+        <h3 style="margin-top:0">Daños marcados</h3>
+        <ul class="danos" id="listaDanos"></ul>
+        <label class="f" style="margin-top:12px">Detalle de Golpes, Rayones o Observaciones Especiales
+          <textarea id="obs" placeholder="Describa rayones, abolladuras preexistentes, parabrisas fisurado, manchas en tapicería o detalles pendientes..."></textarea>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Fotografías de Evidencia</h2>
+    <div class="row">
+      <button type="button" class="btn" id="abrirCam">Abrir Cámara en Vivo</button>
+      <span class="btn file">Subir de Galería / Archivos<input type="file" id="galeria" accept="image/*" multiple></span>
+      <span class="btn file">Cámara Móvil Directa<input type="file" id="camMovil" accept="image/*" capture="environment"></span>
+    </div>
+    <p class="hint">Saca fotos del millaje, nivel de gasolina, rayones o vistas generales. Puedes escribir una nota bajo cada foto.</p>
+    <div class="fotos" id="fotos"></div>
+    <p class="hint" id="sinFotos">No se han adjuntado fotos todavía.</p>
+  </div>
+
+  <div class="card">
+    <h2>Conformidad y Firmas</h2>
+    <div class="firmas">
+      <div class="firma"><p>Firma de Quien Entrega <span class="req" style="color:var(--bad)">*</span></p><canvas id="firmaE"></canvas>
+        <button type="button" class="btn s" data-limpiar="firmaE" style="margin-top:6px">Limpiar Firma</button></div>
+      <div class="firma"><p>Firma Conductor / Receptor <span class="req" style="color:var(--bad)">*</span></p><canvas id="firmaR"></canvas>
+        <button type="button" class="btn s" data-limpiar="firmaR" style="margin-top:6px">Limpiar Firma</button></div>
+    </div>
+  </div>
+
+  <div class="acciones">
+    <button type="button" class="btn d" id="limpiarTodo">Limpiar</button>
+    <button type="submit" class="btn p" id="guardar">Guardar Registro</button>
+  </div>
+</form>
+</section>
+
+<!-- ============ HISTORIAL ============ -->
+<section class="vista" id="v-historial">
+  <div class="card">
+    <h2>Control de Vehículos Asignados</h2>
+    <p class="hint" style="margin-top:-8px">Historial completo de checklists y entregas efectuadas</p>
+    <div class="row" style="margin-bottom:12px">
+      <input id="buscar" type="search" placeholder="Buscar placa, conductor, modelo..." style="flex:1 1 240px">
+      <button class="btn" id="exportarH">Exportar</button>
+    </div>
+    <div class="tbl">
+      <table>
+        <thead><tr><th>ID</th><th>Fecha</th><th>Tipo</th><th>Vehículo</th><th>Placa</th><th>Conductor</th><th>Km</th><th>Fotos</th><th>Checklist</th><th>Acciones</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ============ REPORTE EXCEL ============ -->
+<section class="vista" id="v-reporte">
+  <div class="card">
+    <h2>Reporte Excel</h2>
+    <div class="grid" style="margin-bottom:14px">
+      <label class="f">Desde<input type="date" id="rDesde"></label>
+      <label class="f">Hasta<input type="date" id="rHasta"></label>
+      <label class="f">Tipo de Evento<select id="rTipo"><option value="">Todos</option><option>Entrega / Asignación</option><option>Devolución / Recepción</option><option>Salida a Mantenimiento</option></select></label>
+    </div>
+    <div class="stats" id="stats"></div>
+    <h3>Ítems con más fallas</h3>
+    <div id="fallas"></div>
+    <div class="row" style="margin-top:16px">
+      <button class="btn p" id="exportarR">Descargar Excel</button>
+      <button class="btn" id="respaldo">Descargar respaldo (JSON)</button>
+      <span class="btn file">Restaurar respaldo<input type="file" id="restaurar" accept=".json,application/json"></span>
+    </div>
+    <p class="hint">El respaldo guarda todos los registros con fotos y firmas. Úsalo para pasar los datos a otra computadora o teléfono.</p>
+  </div>
+  <div class="card">
+    <h2>Conexión con Google Sheets</h2>
+    <p id="nubeEstado" style="margin-top:0"></p>
+    <div class="row">
+      <button class="btn p" id="sincronizar">Sincronizar ahora</button>
+    </div>
+    <details style="margin-top:14px">
+      <summary style="cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center">Configuración (solo administrador)</summary>
+      <label class="f" style="margin-top:8px">Enlace de la aplicación web de Google Apps Script
+        <input id="apiUrl" placeholder="https://script.google.com/macros/s/.../exec">
+      </label>
+      <div class="row" style="margin-top:8px"><button class="btn" id="guardarApi">Guardar enlace</button></div>
+    </details>
+  </div>
+</section>
+</main>
+
+<!-- Modal reporte -->
+<div class="modal" id="modalRep">
+  <div class="mbox">
+    <div class="mhead"><h2>Reporte de Registro</h2>
+      <div class="row"><button class="btn" data-cerrar="modalRep">Cerrar</button><button class="btn p" id="imprimir">Imprimir / Guardar PDF</button><button class="x" data-cerrar="modalRep" aria-label="Cerrar">×</button></div>
+    </div>
+    <div id="repBody" class="rep"></div>
+  </div>
+</div>
+
+<!-- Modal cámara -->
+<div class="modal" id="modalCam">
+  <div class="mbox">
+    <div class="mhead"><h2>Capturar Foto de Evidencia</h2><button class="x" id="xCam" aria-label="Cerrar">×</button></div>
+    <video id="video" autoplay playsinline muted></video>
+    <p class="hint" id="camMsg"></p>
+    <div class="acciones" style="margin-top:10px">
+      <button class="btn" id="girarCam">Cambiar cámara</button>
+      <button class="btn" id="cancelCam">Cancelar</button>
+      <button class="btn p" id="capturar">Capturar Foto</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal confirmación -->
+<div class="modal" id="modalConf">
+  <div class="mbox" style="width:min(420px,100%)">
+    <p id="confMsg" style="font-size:17px;margin:4px 0 16px"></p>
+    <div class="acciones"><button class="btn" id="confNo">Cancelar</button><button class="btn p" id="confSi">Aceptar</button></div>
+  </div>
+</div>
+
+<div id="toast" role="status"></div>
+
+<script>
+{
+/* ---------- utilidades ---------- */
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2,'0');
+const ahoraLocal = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const fmtFecha = s => { if(!s) return ''; const [f,h] = s.split('T'); const [y,m,d] = f.split('-'); return `${d}/${m}/${y} ${h||''}`.trim(); };
+let toastT;
+function toast(msg, bad){ const t=$('#toast'); t.textContent=msg; t.className='on'+(bad?' bad':''); clearTimeout(toastT); toastT=setTimeout(()=>t.className='',3500); }
+function confirmar(msg){ return new Promise(res=>{ $('#confMsg').textContent=msg; $('#modalConf').classList.add('on');
+  const fin=v=>{ $('#modalConf').classList.remove('on'); $('#confSi').onclick=$('#confNo').onclick=null; res(v); };
+  $('#confSi').onclick=()=>fin(true); $('#confNo').onclick=()=>fin(false); }); }
+function descargar(nombre, contenido, tipo){
+  const b = contenido instanceof Blob ? contenido : new Blob([contenido],{type:tipo});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = nombre;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href), 4000);
+}
+
+/* ---------- almacenamiento (IndexedDB con respaldo en memoria) ---------- */
+const DB = (() => {
+  let db = null, mem = [];
+  const abrir = () => new Promise(res => {
+    try {
+      const r = indexedDB.open('controlVehiculos', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('registros', {keyPath:'id'});
+      r.onsuccess = () => { db = r.result; res(); };
+      r.onerror = () => res();
+    } catch(e){ res(); }
+  });
+  const tx = (modo, fn) => new Promise((res, rej) => {
+    const t = db.transaction('registros', modo), s = t.objectStore('registros'); const r = fn(s);
+    t.oncomplete = () => res(r && r.result); t.onerror = () => rej(t.error);
+  });
+  return {
+    abrir,
+    todos: async () => db ? (await tx('readonly', s => s.getAll())) || [] : mem.slice(),
+    guardar: async reg => { if(db) await tx('readwrite', s => s.put(reg)); else { mem = mem.filter(r=>r.id!==reg.id); mem.push(reg); } },
+    borrar: async id => { if(db) await tx('readwrite', s => s.delete(id)); else mem = mem.filter(r=>r.id!==id); },
+    persistente: () => !!db
+  };
+})();
+
+/* ---------- nube: Google Sheets (vía Google Apps Script) ---------- */
+const API_POR_DEFECTO = '';  // enlace de la aplicación web de Apps Script
+const CLAVE = 'cv-V0BYBX1ZZIipGJKrn_pjTMuF';
+const apiUrl = () => { try { return localStorage.getItem('api_url') || API_POR_DEFECTO; } catch(e){ return API_POR_DEFECTO; } };
+const driveImg = id => 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w1200';
+const imgSrc = v => !v ? '' : String(v).startsWith('drive:') ? driveImg(String(v).slice(6)) : v;
+const fotoSrc = f => f.data || (f.drive ? driveImg(f.drive) : '');
+let remotos = [];
+try { remotos = JSON.parse(localStorage.getItem('remotos_cache') || '[]'); if(!Array.isArray(remotos)) remotos = []; } catch(e){ remotos = []; }
+async function todos(){
+  const loc = await DB.todos(), ids = new Set(loc.map(r=>r.id));
+  return loc.concat(remotos.filter(r => r && r.id && !ids.has(r.id)).map(r => ({...r, _nube:true})));
+}
+async function subir(r){
+  const res = await fetch(apiUrl(), {method:'POST', body: JSON.stringify({accion:'guardar', clave:CLAVE, registro:r})});
+  const j = await res.json(); if(!j.ok) throw new Error(j.error || 'error');
+  r.sync = 'ok'; await DB.guardar(r);
+}
+let sincronizando = false, ultimoError = '';
+async function sincronizar(manual){
+  if(!apiUrl()){ if(manual) toast('Falta configurar el enlace de Google Sheets (Reporte Excel > Configuración)', true); await estadoNube(); return; }
+  if(sincronizando) return; sincronizando = true; ultimoError = ''; await estadoNube();
+  let env = 0, err = 0;
+  try {
+    for(const r of await DB.todos()){ if(r.sync === 'ok') continue; try { await subir(r); env++; } catch(e){ err++; ultimoError = e.message; } }
+    try { const res = await fetch(apiUrl() + '?accion=listar&clave=' + encodeURIComponent(CLAVE)); const j = await res.json();
+      if(j.ok){ remotos = j.registros || []; try { localStorage.setItem('remotos_cache', JSON.stringify(remotos)); } catch(e){} } else { err++; ultimoError = j.error; }
+    } catch(e){ err++; ultimoError = e.message; }
+  } finally { sincronizando = false; }
+  await renderTabla(); await renderReporte(); await estadoNube();
+  if(manual) toast(err ? 'No se pudo sincronizar todo (sin internet o enlace incorrecto). Se reintentará.' : 'Sincronizado con Google Sheets' + (env ? ' · ' + env + ' enviado(s)' : ''), !!err);
+}
+async function estadoNube(){
+  const pend = (await DB.todos()).filter(r => r.sync !== 'ok').length, b = $('#nube');
+  if(!apiUrl()){ b.textContent = 'Nube: sin configurar'; b.className = 'nube'; }
+  else if(sincronizando){ b.textContent = 'Sincronizando…'; b.className = 'nube'; }
+  else if(pend){ b.textContent = 'Nube: ' + pend + ' pendiente' + (pend>1?'s':''); b.className = 'nube pend'; }
+  else { b.textContent = 'Nube: al día'; b.className = 'nube ok'; }
+  $('#nubeEstado').textContent = !apiUrl() ? 'Todavía no está configurado el enlace con Google Sheets. Los registros se guardan solo en este equipo.'
+    : pend ? pend + ' registro(s) de este equipo esperan subir a Google Sheets. Se suben solos cuando hay internet.' + (ultimoError ? ' Último error: ' + ultimoError : '')
+    : 'Todos los registros de este equipo están en Google Sheets. El historial muestra también los de todo el equipo (' + remotos.length + ' en la nube).';
+}
+
+/* ---------- listas desplegables (editables con "Otro") ---------- */
+const LISTAS_BASE = {
+  responsables: ['Reyes','Erick'],
+  conductores: ['Silas','Eraldo','Luis Sum','David Gomez','Daniel Calderón','Brando','Dariel','Dorian','Jose M','Ervin','Oswaldo','Kevin','Bryan Sig','Roger','Reyes','Danny H','Mario','Luis Soma','Edson','Noe','Erick Romero','Lucas'],
+  departamentos: ['Rutero Ventas','Rutero Entregas'],
+  vehiculos: ['Pick up','Panel','Camión','Moto']
+};
+const cargarLista = k => { try { const v = JSON.parse(localStorage.getItem('lista2_'+k)); if(Array.isArray(v)) return v; } catch(e){} return LISTAS_BASE[k].slice(); };
+const guardarLista = (k, arr) => { try { localStorage.setItem('lista2_'+k, JSON.stringify(arr)); } catch(e){} };
+function llenarSelect(sel){
+  const k = sel.dataset.lista, val = sel.value;
+  sel.innerHTML = `<option value="">${esc(sel.dataset.ph)}</option>` + cargarLista(k).map(o=>`<option>${esc(o)}</option>`).join('') + `<option value="__otro">Otro (especificar)…</option>`;
+  if([...sel.options].some(o=>o.value===val)) sel.value = val;
+}
+$$('select[data-lista]').forEach(sel => {
+  llenarSelect(sel);
+  sel.addEventListener('change', () => { const o = $('#'+sel.id+'_o'); o.classList.toggle('on', sel.value==='__otro'); if(sel.value==='__otro') o.focus(); });
+});
+function valorLista(id){
+  const sel = $('#'+id);
+  if(sel.value !== '__otro') return sel.value;
+  const v = $('#'+id+'_o').value.trim();
+  if(v){ const k = sel.dataset.lista, arr = cargarLista(k); if(!arr.some(x=>x.toLowerCase()===v.toLowerCase())){ arr.push(v); guardarLista(k, arr); } }
+  return v;
+}
+
+/* ---------- convertir registros de la versión anterior ---------- */
+const ID_ANT = {item_tarjeta:'Tarjeta de Circulación',item_seguro:'Póliza de Seguro',item_manual:'Manual del Usuario',item_extintor:'Extintor Vigente',item_triangulos:'Triángulos de Emergencia',item_botiquin:'Botiquín',item_llanta_rep:'Llanta de Repuesto',item_gato:'Gato y Palanca',item_llave_chucho:'Llave de Chuchos/Ruedas',item_herramientas_basicas:'Herramientas básicas',item_camaras:'Cámaras',item_radio:'Radio / Pantalla',item_alfombras:'Juego de Alfombras',item_luces_del:'Luces Delanteras (Altas/Bajas)',item_luces_tra:'Luces Traseras y Freno',item_direccionales:'Direccionales e Intermitentes',item_calibracion_neumaticos:'Calibración de los neumáticos',item_aceite:'Nivel de Aceite Motor',item_refrigerante:'Nivel Refrigerante/Agua',item_frenos:'Freno de Mano / Pedales',item_limpiabrisas:'Plumillas Limpiaparabrisas'};
+const TIPO_ANT = {'Entrega Inicial':'Entrega / Asignación','Devolución':'Devolución / Recepción','Mantenimiento':'Salida a Mantenimiento'};
+function convertir(r){
+  if(!r || !r.id) return null;
+  if(r.checklist && !r.tipoEvento && !r.entregadoPor) return r; // ya está en el formato nuevo
+  const cl = {}; for(const [k,v] of Object.entries(r.checklist||{})){ const it = ID_ANT[k] || k; cl[it] = v==='Bueno' ? 'si' : v==='Malo' ? 'no' : v; }
+  return { id:r.id, creado:r.creado||'', fecha:r.fecha||'', tipo:TIPO_ANT[r.tipoEvento]||r.tipoEvento||'', responsable:r.entregadoPor||'', conductor:r.conductor||'',
+    departamento:r.departamento||'', licencia:r.licencia||'', vehiculo:r.vehiculo||'', placa:(r.placa||'').toUpperCase(), km:Number(r.kilometraje)||0,
+    combustible:r.combustible||'', checklist:cl, marcas:[], obs:r.observaciones||'', fotos:(r.fotos||[]).map(f=>typeof f==='string'?{data:f,nota:''}:f),
+    firmaE:r.firmaEntrega||'', firmaR:r.firmaRecibe||'' };
+}
+
+/* ---------- checklist ---------- */
+const CHECK = [
+  ['1. Documentación y Seguridad', ['Tarjeta de Circulación','Póliza de Seguro','Manual del Usuario','Extintor Vigente','Triángulos de Emergencia','Botiquín']],
+  ['2. Equipamiento y Herramientas', ['Llanta de Repuesto','Gato y Palanca','Llave de Chuchos/Ruedas','Herramientas básicas','Cámaras','Radio / Pantalla','Juego de Alfombras']],
+  ['3. Luces y Niveles', ['Luces Delanteras (Altas/Bajas)','Luces Traseras y Freno','Direccionales e Intermitentes','Calibración de los neumáticos','Nivel de Aceite Motor','Nivel Refrigerante/Agua','Freno de Mano / Pedales','Plumillas Limpiaparabrisas']],
+  ['4. Limpieza', ['Limpieza Exterior (Carrocería)','Limpieza Interior (Cabina y Asientos)','Área de Carga / Paila','Vidrios y Espejos'], ['Limpio','Sucio']]
+];
+const ITEMS = CHECK.flatMap(g => g[1]);
+const ETQ = Object.fromEntries(CHECK.flatMap(([, items, et=['Si/Bueno','No/Malo']]) => items.map(it => [it, et])));
+const textoEstado = (it, v) => v==='si' ? ETQ[it][0] : v==='no' ? ETQ[it][1] : '';
+let n = 0;
+$('#checklist').innerHTML = CHECK.map(([g, items]) => `<h3>${esc(g)}</h3><div class="chk">` + items.map(it => { const i = n++; return `
+  <div class="item" id="it${i}"><span>${esc(it)}</span><div class="seg">
+    <label><input type="radio" class="si" name="c${i}" value="si"><b>${esc(ETQ[it][0])}</b></label>
+    <label><input type="radio" class="no" name="c${i}" value="no"><b>${esc(ETQ[it][1])}</b></label>
+  </div></div>`; }).join('') + `</div>`).join('');
+function contar(){
+  const r = ITEMS.map((_,i)=>document.querySelector(`input[name=c${i}]:checked`)?.value);
+  const si = r.filter(v=>v==='si').length, no = r.filter(v=>v==='no').length;
+  $('#cuenta').textContent = `${si+no} de ${ITEMS.length} revisados · ${si} bien · ${no} con falla`;
+}
+$('#checklist').addEventListener('change', e => { e.target.closest('.item')?.classList.remove('err'); contar(); });
+$('#todoSi').onclick = () => { $$('#checklist input.si').forEach(r=>r.checked=true); $$('#checklist .item').forEach(x=>x.classList.remove('err')); contar(); };
+
+/* ---------- diagrama del vehículo ---------- */
+const CAR_SVG = `
+  <text x="150" y="16" text-anchor="middle" font-size="13" font-weight="700" fill="#0b4f8a">FRENTE</text>
+  <text x="150" y="414" text-anchor="middle" font-size="13" font-weight="700" fill="#0b4f8a">POSTERIOR</text>
+  <text x="18" y="210" text-anchor="middle" font-size="13" font-weight="700" fill="#0b4f8a" transform="rotate(-90 18 210)">IZQ</text>
+  <text x="282" y="210" text-anchor="middle" font-size="13" font-weight="700" fill="#0b4f8a" transform="rotate(90 282 210)">DER</text>
+  <g fill="#333"><rect x="58" y="70" width="22" height="56" rx="6"/><rect x="220" y="70" width="22" height="56" rx="6"/><rect x="58" y="290" width="22" height="56" rx="6"/><rect x="220" y="290" width="22" height="56" rx="6"/></g>
+  <path d="M100 30 Q150 18 200 30 Q232 40 236 80 L238 330 Q236 384 200 392 Q150 400 100 392 Q64 384 62 330 L64 80 Q68 40 100 30Z" fill="#e7edf4" stroke="#0b4f8a" stroke-width="3"/>
+  <path d="M92 118 Q150 100 208 118 L198 160 Q150 150 102 160Z" fill="#b9d3ea" stroke="#0b4f8a" stroke-width="2"/>
+  <rect x="102" y="166" width="96" height="120" rx="10" fill="#d6e1ec" stroke="#0b4f8a" stroke-width="2"/>
+  <path d="M102 292 Q150 302 198 292 L206 330 Q150 344 94 330Z" fill="#b9d3ea" stroke="#0b4f8a" stroke-width="2"/>
+  <line x1="66" y1="225" x2="100" y2="225" stroke="#0b4f8a" stroke-width="2"/><line x1="200" y1="225" x2="234" y2="225" stroke="#0b4f8a" stroke-width="2"/>
+  <rect x="76" y="36" width="24" height="10" rx="4" fill="#f2a900"/><rect x="200" y="36" width="24" height="10" rx="4" fill="#f2a900"/>
+  <rect x="78" y="378" width="24" height="9" rx="4" fill="#d33"/><rect x="198" y="378" width="24" height="9" rx="4" fill="#d33"/>
+  <path d="M60 112 l-14 -6 v14z M240 112 l14 -6 v14z" fill="#0b4f8a"/>`;
+const zona = (x,y) => {
+  const v = y < 115 ? 'Frontal' : y > 300 ? 'Trasera' : 'Central';
+  const h = x < 100 ? 'izquierda' : x > 200 ? 'derecha' : (y>=160 && y<=290 ? 'techo' : 'centro');
+  return v + ' ' + h;
+};
+const dibujarCar = (marcas, el) => { el.innerHTML = CAR_SVG + marcas.map((m,i)=>`<g><circle cx="${m.x}" cy="${m.y}" r="11" fill="#b42318" stroke="#fff" stroke-width="2"/><text x="${m.x}" y="${m.y+4}" text-anchor="middle" font-size="11" font-weight="700" fill="#fff">${i+1}</text></g>`).join(''); };
+let marcas = [];
+function renderMarcas(){
+  dibujarCar(marcas, $('#car'));
+  $('#listaDanos').innerHTML = marcas.length ? marcas.map((m,i)=>`<li><span class="num">${i+1}</span><span style="flex:none;width:110px">${esc(m.zona)}</span><input data-i="${i}" value="${esc(m.nota)}" placeholder="Ej. rayón, abolladura…"></li>`).join('') : '<li class="hint">Sin daños marcados.</li>';
+}
+$('#car').addEventListener('click', e => {
+  const svg = $('#car'), p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY;
+  const q = p.matrixTransform(svg.getScreenCTM().inverse());
+  const x = Math.round(q.x), y = Math.round(q.y);
+  marcas.push({x, y, zona: zona(x,y), nota:''}); renderMarcas();
+  $(`#listaDanos input[data-i="${marcas.length-1}"]`)?.focus({preventScroll:true});
+});
+$('#listaDanos').addEventListener('input', e => { const i = e.target.dataset.i; if(i!=null) marcas[i].nota = e.target.value; });
+$('#deshacerMarca').onclick = () => { marcas.pop(); renderMarcas(); };
+$('#borrarMarcas').onclick = () => { marcas = []; renderMarcas(); };
+
+/* ---------- fotos ---------- */
+let fotos = [];
+function reducir(src, max=1280, q=.72){
+  return new Promise((res, rej) => { const img = new Image(); img.onload = () => {
+    const k = Math.min(1, max/Math.max(img.width, img.height)), c = document.createElement('canvas');
+    c.width = Math.round(img.width*k); c.height = Math.round(img.height*k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); res(c.toDataURL('image/jpeg', q)); };
+    img.onerror = rej; img.src = src; });
+}
+const leerArchivo = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
+async function agregarArchivos(files){
+  for(const f of files){ if(!f.type.startsWith('image/')) continue;
+    try { fotos.push({data: await reducir(await leerArchivo(f)), nota:''}); } catch(e){ toast('No se pudo leer la imagen '+f.name, true); } }
+  renderFotos();
+}
+function renderFotos(){
+  $('#fotos').innerHTML = fotos.map((f,i)=>`<div class="foto"><img src="${f.data}" alt="Foto ${i+1}"><button type="button" data-del="${i}" aria-label="Quitar foto">×</button><input data-nota="${i}" value="${esc(f.nota)}" placeholder="Nota (ej. millaje)"></div>`).join('');
+  $('#sinFotos').style.display = fotos.length ? 'none' : '';
+}
+$('#fotos').addEventListener('click', e => { const i = e.target.dataset.del; if(i!=null){ fotos.splice(+i,1); renderFotos(); } });
+$('#fotos').addEventListener('input', e => { const i = e.target.dataset.nota; if(i!=null) fotos[i].nota = e.target.value; });
+$('#galeria').onchange = e => { agregarArchivos([...e.target.files]); e.target.value=''; };
+$('#camMovil').onchange = e => { agregarArchivos([...e.target.files]); e.target.value=''; };
+
+/* cámara en vivo */
+let stream = null, modoCam = 'environment';
+async function iniciarCam(){
+  pararCam(); $('#camMsg').textContent = 'Iniciando cámara…';
+  if(!navigator.mediaDevices?.getUserMedia){ $('#camMsg').textContent = 'Este navegador no permite la cámara en vivo aquí. Usa "Cámara Móvil Directa" o abre la página con https.'; return; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:modoCam, width:{ideal:1920}, height:{ideal:1080}}, audio:false});
+    $('#video').srcObject = stream; $('#camMsg').textContent = '';
+  } catch(e){ $('#camMsg').textContent = 'No se pudo abrir la cámara (' + (e.name||'error') + '). Revisa los permisos o usa "Cámara Móvil Directa".'; }
+}
+function pararCam(){ if(stream){ stream.getTracks().forEach(t=>t.stop()); stream = null; } $('#video').srcObject = null; }
+const cerrarCam = () => { pararCam(); $('#modalCam').classList.remove('on'); };
+$('#abrirCam').onclick = () => { $('#modalCam').classList.add('on'); iniciarCam(); };
+$('#girarCam').onclick = () => { modoCam = modoCam==='environment' ? 'user' : 'environment'; iniciarCam(); };
+$('#cancelCam').onclick = cerrarCam; $('#xCam').onclick = cerrarCam;
+$('#capturar').onclick = async () => {
+  const v = $('#video'); if(!stream || !v.videoWidth){ toast('La cámara no está lista', true); return; }
+  const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  fotos.push({data: await reducir(c.toDataURL('image/jpeg', .9)), nota:''}); renderFotos();
+  toast('Foto capturada ('+fotos.length+')');
+};
+
+/* ---------- firmas ---------- */
+const firmas = {};
+function crearFirma(id){
+  const c = $('#'+id), ctx = c.getContext('2d'); let dib = false, vacia = true, ult = null;
+  const ajustar = () => { const img = vacia ? null : c.toDataURL(); const r = c.getBoundingClientRect(), d = window.devicePixelRatio||1;
+    c.width = r.width*d; c.height = r.height*d; ctx.setTransform(d,0,0,d,0,0); ctx.lineWidth = 2.2; ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = '#0a1a40';
+    if(img){ const im = new Image(); im.onload = () => ctx.drawImage(im, 0, 0, r.width, r.height); im.src = img; } };
+  const pos = e => { const r = c.getBoundingClientRect(); return {x:e.clientX-r.left, y:e.clientY-r.top}; };
+  c.addEventListener('pointerdown', e => { dib = true; vacia = false; ult = pos(e); c.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.arc(ult.x, ult.y, 1, 0, 7); ctx.fill(); });
+  c.addEventListener('pointermove', e => { if(!dib) return; const p = pos(e); ctx.beginPath(); ctx.moveTo(ult.x, ult.y); ctx.lineTo(p.x, p.y); ctx.stroke(); ult = p; });
+  ['pointerup','pointercancel','pointerleave'].forEach(t => c.addEventListener(t, () => dib = false));
+  ajustar(); window.addEventListener('resize', ajustar);
+  firmas[id] = { vacia: () => vacia, limpiar: () => { vacia = true; ctx.clearRect(0,0,c.width,c.height); c.classList.remove('err'); },
+    dato: () => { if(vacia) return ''; const o = document.createElement('canvas'); o.width = c.width; o.height = c.height; const x = o.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,o.width,o.height); x.drawImage(c,0,0); return o.toDataURL('image/jpeg', .8); } };
+  c.addEventListener('pointerdown', () => c.classList.remove('err'));
+}
+crearFirma('firmaE'); crearFirma('firmaR');
+$$('[data-limpiar]').forEach(b => b.onclick = () => firmas[b.dataset.limpiar].limpiar());
+
+/* ---------- formulario ---------- */
+function limpiarForm(){
+  $('#frm').reset(); $('#fecha').value = ahoraLocal();
+  $$('.otro').forEach(o=>o.classList.remove('on')); $$('.err').forEach(x=>x.classList.remove('err'));
+  marcas = []; fotos = []; renderMarcas(); renderFotos(); firmas.firmaE.limpiar(); firmas.firmaR.limpiar(); contar();
+}
+$('#limpiarTodo').onclick = async () => { if(await confirmar('¿Borrar todo lo capturado en este checklist?')) limpiarForm(); };
+
+function nuevoId(){
+  const d = new Date();
+  return `CHK-${String(d.getFullYear()).slice(2)}${pad(d.getMonth()+1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}-${Math.random().toString(36).slice(2,5).toUpperCase().padEnd(3,'X')}`;
+}
+
+$('#frm').addEventListener('submit', async e => {
+  e.preventDefault();
+  $$('.err').forEach(x=>x.classList.remove('err'));
+  const faltan = [];
+  const marcar = (el, nombre) => { el.classList.add('err'); faltan.push(nombre); };
+  if(!$('#fecha').value) marcar($('#fecha'), 'Fecha');
+  [['responsable','Responsable'],['conductor','Conductor'],['vehiculo','Vehículo']].forEach(([id, nom]) => {
+    const s = $('#'+id); if(!s.value) marcar(s, nom); else if(s.value==='__otro' && !$('#'+id+'_o').value.trim()) marcar($('#'+id+'_o'), nom);
+  });
+  if(!$('#placa').value.trim()) marcar($('#placa'), 'Placa');
+  if($('#km').value==='' || +$('#km').value < 0) marcar($('#km'), 'Kilometraje');
+  const check = ITEMS.map((_,i)=>document.querySelector(`input[name=c${i}]:checked`)?.value || '');
+  const sinRev = check.map((v,i)=>v?null:i).filter(i=>i!=null);
+  sinRev.forEach(i=>$('#it'+i).classList.add('err')); if(sinRev.length) faltan.push(sinRev.length+' ítem(s) del checklist');
+  if(firmas.firmaE.vacia()){ $('#firmaE').classList.add('err'); faltan.push('Firma de quien entrega'); }
+  if(firmas.firmaR.vacia()){ $('#firmaR').classList.add('err'); faltan.push('Firma del receptor'); }
+  if(faltan.length){ toast('Falta completar: ' + faltan.join(', '), true); $('.err')?.scrollIntoView({behavior:'smooth', block:'center'}); return; }
+
+  const reg = {
+    id: nuevoId(), sync: 'pendiente', creado: new Date().toISOString(),
+    fecha: $('#fecha').value, tipo: $('#tipo').value,
+    responsable: valorLista('responsable'), conductor: valorLista('conductor'), departamento: valorLista('departamento'),
+    licencia: $('#licencia').value.trim(), vehiculo: valorLista('vehiculo'), placa: $('#placa').value.trim().toUpperCase(),
+    km: +$('#km').value, combustible: $('#combustible').value,
+    checklist: Object.fromEntries(ITEMS.map((it,i)=>[it, check[i]])),
+    marcas: marcas.map(m=>({...m})), obs: $('#obs').value.trim(),
+    fotos: fotos.map(f=>({...f})), firmaE: firmas.firmaE.dato(), firmaR: firmas.firmaR.dato()
+  };
+  try { await DB.guardar(reg); } catch(err){ toast('No se pudo guardar: ' + err.message, true); return; }
+  $$('select[data-lista]').forEach(llenarSelect);
+  limpiarForm(); await renderTabla(); await renderReporte(); await estadoNube();
+  toast('Registro ' + reg.id + ' guardado' + (DB.persistente() ? '' : ' (solo en esta sesión: el navegador no permite guardar)'));
+  verReporte(reg.id);
+  sincronizar(false);
+});
+
+/* ---------- historial ---------- */
+const fallasDe = r => Object.values(r.checklist||{}).filter(v=>v==='no').length;
+async function renderTabla(){
+  const q = $('#buscar').value.trim().toLowerCase();
+  const regs = (await todos()).sort((a,b)=> (b.fecha+b.id).localeCompare(a.fecha+a.id))
+    .filter(r => !q || [r.id,r.placa,r.conductor,r.vehiculo,r.responsable,r.departamento,r.tipo].join(' ').toLowerCase().includes(q));
+  $('#tbody').innerHTML = regs.length ? regs.map(r => { const f = fallasDe(r); return `<tr>
+    <td><b>${esc(r.id)}</b><br>${r._nube ? '<span class="tag nb">Otro equipo</span>' : r.sync==='ok' ? '<span class="tag ok">En la nube</span>' : '<span class="tag pe">Pendiente</span>'}</td><td>${esc(fmtFecha(r.fecha))}</td><td>${esc(r.tipo)}</td><td>${esc(r.vehiculo)}</td><td>${esc(r.placa)}</td>
+    <td>${esc(r.conductor)}</td><td>${esc(Number(r.km).toLocaleString('es'))}</td><td>${(r.fotos||[]).length}</td>
+    <td><span class="tag ${f?'bad':'ok'}">${f ? f+' falla'+(f>1?'s':'') : 'Todo bien'}</span></td>
+    <td><div class="row"><button class="btn s" data-ver="${esc(r.id)}">Ver / PDF</button>${r._nube ? '' : `<button class="btn s d" data-borrar="${esc(r.id)}">Eliminar</button>`}</div></td></tr>`; }).join('')
+    : `<tr><td colspan="10" style="text-align:center;color:var(--muted);padding:24px">No hay registros encontrados</td></tr>`;
+}
+$('#buscar').addEventListener('input', renderTabla);
+$('#tbody').addEventListener('click', async e => {
+  const v = e.target.dataset.ver, b = e.target.dataset.borrar;
+  if(v) verReporte(v);
+  if(b && await confirmar('¿Eliminar el registro ' + b + ' de este equipo? Si ya se subió a Google Sheets, allá se conserva y solo el administrador lo puede borrar en la hoja.')){ await DB.borrar(b); remotos = remotos.filter(r=>r.id!==b); await renderTabla(); await renderReporte(); await estadoNube(); toast('Registro eliminado de este equipo'); }
+});
+
+/* ---------- reporte individual / PDF ---------- */
+async function verReporte(id){
+  const r = (await todos()).find(x=>x.id===id); if(!r) return;
+  const cl = CHECK.map(([g, items]) => `<table><thead><tr><th colspan="2">${esc(g)}</th></tr></thead><tbody>` +
+    items.map(it => `<tr><td>${esc(it)}</td><td style="text-align:right;font-weight:700;color:${r.checklist[it]==='si'?'#1d7a3e':r.checklist[it]==='no'?'#b42318':'#666'}">${r.checklist[it]==='si'?'✔ '+esc(ETQ[it][0]):r.checklist[it]==='no'?'✘ '+esc(ETQ[it][1]):'—'}</td></tr>`).join('') + `</tbody></table>`).join('');
+  const svg = document.createElementNS('http://www.w3.org/2000/svg','svg'); dibujarCar(r.marcas||[], svg);
+  const d = (k,v) => `<div><small>${k}</small>${esc(v)||'—'}</div>`;
+  $('#repBody').innerHTML = `
+    <div class="cab"><div><h1>Control de Entrega de Vehículo</h1><div>${esc(r.tipo)}</div></div><div style="text-align:right"><b style="font-size:18px">${esc(r.id)}</b><br>${esc(fmtFecha(r.fecha))}</div></div>
+    <h3>Datos de Asignación y Vehículo</h3>
+    <div class="dg">${d('Responsable de entrega', r.responsable)}${d('Conductor / Recibe', r.conductor)}${d('Departamento', r.departamento)}${d('Licencia', r.licencia)}${d('Vehículo', r.vehiculo)}${d('Placa', r.placa)}${d('Kilometraje', Number(r.km).toLocaleString('es'))}${d('Combustible', r.combustible)}${d('Fallas en checklist', fallasDe(r))}</div>
+    <h3>Checklist de Inspección</h3><div class="cl">${cl}</div>
+    <h3>Estado Físico / Carrocería</h3>
+    <div class="diag"><div class="dsvg"><svg viewBox="0 0 300 420" style="width:100%">${svg.innerHTML}</svg></div>
+      <div>${(r.marcas||[]).length ? '<ol style="margin:0;padding-left:20px">' + r.marcas.map(m=>`<li><b>${esc(m.zona)}</b>${m.nota?': '+esc(m.nota):''}</li>`).join('') + '</ol>' : '<p>Sin daños marcados.</p>'}
+      <p><b>Observaciones:</b><br>${esc(r.obs).replace(/\n/g,'<br>') || 'Ninguna.'}</p></div></div>
+    <h3>Fotografías de Evidencia (${(r.fotos||[]).length})</h3>
+    ${(r.fotos||[]).length ? '<div class="fts">' + r.fotos.map((f,i)=>`<figure><img src="${esc(fotoSrc(f))}" alt="Foto ${i+1}"><figcaption>${i+1}. ${esc(f.nota)}</figcaption></figure>`).join('') + '</div>' : '<p>Sin fotos.</p>'}
+    <h3>Conformidad y Firmas</h3>
+    <p style="font-size:12px">El receptor declara recibir el vehículo en las condiciones descritas en este documento.</p>
+    <div class="fr"><div>${r.firmaE?`<img src="${esc(imgSrc(r.firmaE))}" alt="Firma entrega">`:'<div style="height:110px;border-bottom:1px solid #000"></div>'}<p><b>${esc(r.responsable)}</b><br>Entrega</p></div>
+      <div>${r.firmaR?`<img src="${esc(imgSrc(r.firmaR))}" alt="Firma receptor">`:'<div style="height:110px;border-bottom:1px solid #000"></div>'}<p><b>${esc(r.conductor)}</b><br>Conductor / Receptor</p></div></div>`;
+  $('#modalRep').classList.add('on');
+}
+$('#imprimir').onclick = () => window.print();
+$$('[data-cerrar]').forEach(b => b.onclick = () => $('#'+b.dataset.cerrar).classList.remove('on'));
+document.addEventListener('keydown', e => { if(e.key==='Escape'){ $('#modalRep').classList.remove('on'); if($('#modalCam').classList.contains('on')) cerrarCam(); } });
+
+/* ---------- Excel ---------- */
+function filtrados(regs, usarFiltro){
+  if(!usarFiltro) return regs;
+  const de = $('#rDesde').value, ha = $('#rHasta').value, t = $('#rTipo').value;
+  return regs.filter(r => (!de || r.fecha.slice(0,10) >= de) && (!ha || r.fecha.slice(0,10) <= ha) && (!t || r.tipo===t));
+}
+async function exportarExcel(usarFiltro){
+  let regs = (await todos()).sort((a,b)=>a.fecha.localeCompare(b.fecha));
+  if(!usarFiltro){ const q = $('#buscar').value.trim().toLowerCase(); if(q) regs = regs.filter(r => [r.id,r.placa,r.conductor,r.vehiculo,r.responsable,r.departamento,r.tipo].join(' ').toLowerCase().includes(q)); }
+  regs = filtrados(regs, usarFiltro);
+  if(!regs.length){ toast('No hay registros para exportar', true); return; }
+  const cab = ['ID','Fecha','Tipo de Evento','Responsable','Conductor','Departamento','Licencia','Vehículo','Placa','Kilometraje','Combustible', ...ITEMS, 'Total Fallas','Daños Marcados','Observaciones','No. Fotos'];
+  const fila = r => [r.id, fmtFecha(r.fecha), r.tipo, r.responsable, r.conductor, r.departamento, r.licencia, r.vehiculo, r.placa, r.km, r.combustible,
+    ...ITEMS.map(it => textoEstado(it, r.checklist[it])), fallasDe(r),
+    (r.marcas||[]).map((m,i)=>`${i+1}. ${m.zona}${m.nota?' - '+m.nota:''}`).join('; '), r.obs, (r.fotos||[]).length];
+  const td = (v, i) => { const s = esc(v); const color = (v==='No/Malo'||v==='Sucio') ? ' style="background:#fde8e6;color:#b42318"' : (v==='Si/Bueno'||v==='Limpio') ? ' style="color:#1d7a3e"' : '';
+    return (i===8||i===6) ? `<td style="mso-number-format:'\\@'"${color}>${s}</td>` : `<td${color}>${s}</td>`; };
+  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><head><meta charset="utf-8">
+    <!--[if gte mso 9]><xml><x:ExcelWorkbook><x:ExcelWorksheets><x:ExcelWorksheet><x:Name>Entregas</x:Name><x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions></x:ExcelWorksheet></x:ExcelWorksheets></x:ExcelWorkbook></xml><![endif]--></head>
+    <body><table border="1"><tr>${cab.map(c=>`<th style="background:#0b4f8a;color:#fff">${esc(c)}</th>`).join('')}</tr>${regs.map(r=>'<tr>'+fila(r).map(td).join('')+'</tr>').join('')}</table></body></html>`;
+  const d = new Date();
+  descargar(`Reporte_Vehiculos_${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}.xls`, '\ufeff' + html, 'application/vnd.ms-excel;charset=utf-8');
+  toast('Excel descargado: ' + regs.length + ' registro(s)');
+}
+$('#exportarH').onclick = () => exportarExcel(false);
+$('#exportarR').onclick = () => exportarExcel(true);
+
+async function renderReporte(){
+  const regs = filtrados(await todos(), true);
+  const conF = regs.filter(r=>fallasDe(r)>0).length;
+  const placas = new Set(regs.map(r=>r.placa)).size;
+  const st = [[regs.length,'Registros'],[placas,'Vehículos distintos'],[regs.filter(r=>r.tipo.startsWith('Entrega')).length,'Entregas / asignaciones'],[conF,'Con alguna falla']];
+  $('#stats').innerHTML = st.map(([v,t])=>`<div class="stat"><b>${v}</b><span>${t}</span></div>`).join('');
+  const cuenta = ITEMS.map(it => [it, regs.filter(r=>r.checklist[it]==='no').length]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]).slice(0,8);
+  const max = cuenta[0]?.[1] || 1;
+  $('#fallas').innerHTML = cuenta.length ? cuenta.map(([it,c])=>`<div style="display:grid;grid-template-columns:minmax(0,200px) minmax(0,1fr) 40px;gap:8px;align-items:center;margin:4px 0;font-size:14px"><span>${esc(it)}</span><div style="background:#eef1f5;border-radius:4px;height:14px"><div style="width:${c/max*100}%;background:var(--bad);height:100%;border-radius:4px"></div></div><b>${c}</b></div>`).join('') : '<p class="hint">Sin fallas registradas en el periodo.</p>';
+}
+['#rDesde','#rHasta','#rTipo'].forEach(s => $(s).addEventListener('change', renderReporte));
+
+/* respaldo */
+$('#respaldo').onclick = async () => { const regs = await DB.todos(); if(!regs.length){ toast('No hay registros', true); return; }
+  const d = new Date(); descargar(`Respaldo_Vehiculos_${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}.json`, JSON.stringify({app:'controlVehiculos', v:1, registros:regs}), 'application/json'); };
+$('#restaurar').onchange = async e => {
+  const f = e.target.files[0]; e.target.value=''; if(!f) return;
+  try { const j = JSON.parse(await f.text()); const regs = Array.isArray(j) ? j : j.registros;
+    if(!Array.isArray(regs)) throw new Error('formato no válido');
+    let n = 0; for(const r0 of regs){ const r = convertir(r0); if(r && r.checklist){ await DB.guardar(r); n++; } }
+    await renderTabla(); await renderReporte(); toast(n + ' registro(s) restaurados');
+  } catch(err){ toast('No se pudo restaurar: ' + err.message, true); }
+};
+
+/* ---------- navegación ---------- */
+$$('nav button[data-v]').forEach(b => b.onclick = () => {
+  $$('nav button[data-v]').forEach(x=>x.classList.toggle('on', x===b));
+  $$('section.vista').forEach(s=>s.classList.toggle('on', s.id==='v-'+b.dataset.v));
+  if(b.dataset.v!=='nuevo'){ renderTabla(); renderReporte(); }
+  window.scrollTo(0,0);
+});
+
+/* ---------- eventos de la nube ---------- */
+$('#nube').onclick = () => sincronizar(true);
+$('#sincronizar').onclick = () => sincronizar(true);
+$('#guardarApi').onclick = () => {
+  const v = $('#apiUrl').value.trim();
+  if(v && !/^https:\/\/script\.google(usercontent)?\.com\//.test(v)){ toast('El enlace debe empezar con https://script.google.com/', true); return; }
+  try { if(v) localStorage.setItem('api_url', v); else localStorage.removeItem('api_url'); } catch(e){}
+  toast(v ? 'Enlace guardado' : 'Enlace quitado'); sincronizar(true);
+};
+window.addEventListener('online', () => sincronizar(false));
+
+/* ---------- inicio ---------- */
+$('#fecha').value = ahoraLocal(); renderMarcas(); renderFotos(); contar();
+DB.abrir().then(async () => {
+  try { const ant = JSON.parse(localStorage.getItem('vehiculo_records') || '[]');
+    if(Array.isArray(ant) && ant.length && !localStorage.getItem('migrado_v1')){
+      const ya = new Set((await DB.todos()).map(r=>r.id)); let n = 0;
+      for(const r0 of ant){ const r = convertir(r0); if(r && !ya.has(r.id)){ await DB.guardar(r); n++; } }
+      localStorage.setItem('migrado_v1','1'); if(n) toast(n + ' registro(s) de la versión anterior recuperados');
+    } } catch(e){}
+  await renderTabla(); await renderReporte(); await estadoNube();
+  try { $('#apiUrl').value = apiUrl(); } catch(e){}
+  sincronizar(false);
+  if(!DB.persistente()) toast('Aviso: este navegador no permite guardar datos de forma permanente', true); });
+}
+</script>
+</body>
+</html>
