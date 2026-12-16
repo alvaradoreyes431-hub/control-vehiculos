@@ -118,6 +118,7 @@ details summary{cursor:pointer;font-weight:600;padding:8px 0}
   </nav>
   <button id="syncB" class="sync" type="button" title="Sincronizar ahora"><i></i><span>Solo este equipo</span></button>
 </div></header>
+<div id="inAppWarn" hidden style="background:#ffe08a;color:#3d2a00;padding:10px 16px;font-weight:500;text-align:center">Estás dentro de WhatsApp u otra app: aquí no funcionan la cámara ni el GPS. Toca el menú ⋮ y elige <b>“Abrir en Chrome”</b>.</div>
 <main id="app"><p class="mut">Cargando…</p></main>
 <dialog id="dlg"></dialog>
 <div id="toast"></div>
@@ -649,6 +650,25 @@ async function barcodeRead(src){
   try{const codes=await new BarcodeDetector().detect(src);for(const c of codes){const m=String(c.rawValue).toUpperCase().match(/GL\s?-?\s?(\d{4,6})/);if(m)return'GL'+m[1]}}catch(e){}
   return null}
 
+/* Navegadores dentro de WhatsApp, Facebook, Instagram, etc. bloquean la cámara */
+const inApp=()=>/FBAN|FBAV|FB_IAB|Instagram|WhatsApp|Line\/|Snapchat|TikTok|; wv\)/i.test(navigator.userAgent);
+async function openCam(){
+  if(!window.isSecureContext)throw{name:'Insecure'};
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw{name:'NoApi'};
+  try{return await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false})}
+  catch(e){if(e&&(e.name==='NotAllowedError'||e.name==='SecurityError'))throw e;
+    return await navigator.mediaDevices.getUserMedia({video:true,audio:false})}} // segundo intento con lo mínimo
+function camErr(e){
+  const n=e&&e.name;
+  if(inApp()||n==='NoApi')return '<b>Este navegador no permite la cámara.</b> Abre el enlace en <b>Chrome</b> (menú ⋮ → “Abrir en Chrome”), no dentro de WhatsApp.';
+  if(n==='Insecure')return '<b>La cámara necesita una dirección https.</b> Abre la app desde el enlace publicado.';
+  if(n==='NotAllowedError'||n==='SecurityError')return '<b>El permiso de cámara está bloqueado.</b> Toca el candado o el ícono ⓘ junto a la dirección → Permisos → Cámara → Permitir, y recarga la página. En Android revisa también Ajustes → Aplicaciones → Chrome → Permisos → Cámara.';
+  if(n==='NotFoundError'||n==='OverconstrainedError')return '<b>No se encontró una cámara</b> en este equipo.';
+  if(n==='NotReadableError'||n==='AbortError')return '<b>La cámara está ocupada</b> por otra aplicación. Ciérrala y vuelve a intentar.';
+  return 'No se pudo abrir la cámara'+(n?` (${esc(n)})`:'')+'.'}
+
+if(inApp())$('#inAppWarn').hidden=false;
+
 async function ocrScanner(r,mode){
   const add=mode==='add';let stream=null,alive=true,reading=false,found=null,lastMsg='',added=0;
   const p=modal(`<h3>${add?'Escanear guías y hojas':'Verificar paquetes con la cámara'}</h3>
@@ -656,7 +676,7 @@ async function ocrScanner(r,mode){
     <div class="cam"><video id="oV" playsinline muted autoplay></video><div class="aim"></div><div class="ocrbar" id="oBar"></div></div>
     <div id="oSt" class="gps">Iniciando cámara…</div>
     <div class="row"><button class="btn" id="oCap">Leer ahora</button>
-      <label class="btn ghost" style="color:var(--ink)">Usar foto<input id="oFile" type="file" accept="image/*" capture="environment" hidden></label>
+      <label class="btn mint">Tomar foto<input id="oFile" type="file" accept="image/*" capture="environment" hidden></label>
       <label class="row" style="color:var(--ink);font-size:14px;gap:6px;font-weight:500"><input type="checkbox" id="oAuto" checked style="width:22px;min-height:22px"> Lectura automática</label></div>
     ${add?`<form id="oF" class="card" hidden style="margin:0">
       <b>Revisa los datos leídos</b>
@@ -678,10 +698,10 @@ async function ocrScanner(r,mode){
   tessLog=m=>{if(m.status==='recognizing text'){bar.style.width=Math.round(m.progress*100)+'%'}else if(/loading|initializ/.test(m.status)&&!reading)setSt(`Preparando lector de texto… ${Math.round((m.progress||0)*100)}% <span class="mut">(solo la primera vez)</span>`)};
   let baseMsg='Iniciando cámara…',baseCls='';const setBase=(m,c)=>{baseMsg=m;baseCls=c||'';setSt(m,c)};
   loadOcr().then(()=>{if(!reading&&!found)setSt(baseMsg,baseCls)}).catch(e=>setSt(esc(e.message),'over'));
-  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
+  try{stream=await openCam();
     if(!alive){stream.getTracks().forEach(t=>t.stop());return}
     V.srcObject=stream;await V.play().catch(()=>{});setBase(add?'Apunta a la guía o a la hoja… <span class="mut">(lectura automática)</span>':'Apunta a la etiqueta del paquete…')}
-  catch(e){setBase('La cámara en vivo no está disponible aquí (permite el acceso a la cámara o usa <b>Usar foto</b>).','over');$('#oAuto').checked=false}
+  catch(e){setBase(camErr(e)+'<br>Mientras tanto puedes usar <b>Tomar foto</b>: la foto se lee igual.','over');$('#oAuto').checked=false;$('.cam',dlg).style.display='none'}
 
   const fill=res=>{found=res;$('#oF').hidden=false;
     $('#oGuia').value=res.guia||'';$('#oCod').value=res.codigo||'';$('#oDoc').value=res.doc||'';
@@ -718,7 +738,7 @@ async function ocrScanner(r,mode){
     if($('#oAuto').checked&&!found&&!reading&&V.readyState>=2&&V.videoWidth)await readFrom(V,V.videoWidth,V.videoHeight,false,false);
     if(alive)setTimeout(tick,add?500:250)};
   setTimeout(tick,800);
-  $('#oCap').onclick=()=>{if(V.readyState>=2&&V.videoWidth){found=null;readFrom(V,V.videoWidth,V.videoHeight,true,true)}else setSt('La cámara no está lista. Usa “Usar foto”.','over')};
+  $('#oCap').onclick=()=>{if(V.readyState>=2&&V.videoWidth){found=null;readFrom(V,V.videoWidth,V.videoHeight,true,true)}else setSt('La cámara en vivo no está lista. Usa “Tomar foto”.','over')};
   $('#oFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
     const url=URL.createObjectURL(f);try{const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url});found=null;setSt('Leyendo foto…');await readFrom(img,img.naturalWidth,img.naturalHeight,true,true)}
     catch(x){setSt('No se pudo abrir la foto','over')}finally{URL.revokeObjectURL(url)}};
