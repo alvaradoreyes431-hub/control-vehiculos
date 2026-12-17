@@ -124,6 +124,7 @@ details summary{cursor:pointer;font-weight:600;padding:8px 0}
 <div id="toast"></div>
 <div id="print"></div>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
+<input type="file" id="cliFile" accept=".xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
 <input type="file" id="scanFile" accept="image/*" capture="environment" hidden>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -178,7 +179,7 @@ if(!(S.listsV>=1)){
   DEF_PIL.forEach(p=>{if(!S.pilots.some(x=>norm(x)===norm(p)))S.pilots.push(p)});
   S.vehicles.forEach(v=>{if(v.piloto&&!S.pilots.some(x=>norm(x)===norm(v.piloto)))S.pilots.push(v.piloto)});
   S.listsV=1}
-S.routes.forEach(r=>{r.scan=r.scan||{};r.stops.forEach(s=>rememberClient(s.cliente,s.lat,s.lng,s.codigo))});
+S.routes.forEach(r=>{r.scan=r.scan||{};r.stops.forEach(s=>rememberClient(s.cliente,s.lat,s.lng,s.codigo,true))});
 /* Detección de cambios: cada ruta modificada recibe hora de actualización (upd) y queda pendiente de subir (dirty) */
 const routeJson=r=>{const{upd,dirty,...x}=r;return JSON.stringify(x)};
 const cfgObj=()=>({vehicles:S.vehicles,pilots:S.pilots,clients:S.clients,base:S.base,ret:S.ret,svcMin:S.svcMin,speed:S.speed});
@@ -194,10 +195,19 @@ function save(fromSync){
   updSyncBadge()}
 /* Catálogo de clientes: por código (G4762) cuando existe, si no por nombre */
 function cliKey(name,codigo){return codigo?'C:'+codigo:norm(name)}
-function findClient(codigo,name){codigo=normCode(codigo);return(codigo&&S.clients['C:'+codigo])||(name&&S.clients[norm(name)])||null}
-function rememberClient(name,lat,lng,codigo){if(!name&&!codigo)return;S.clients=S.clients||{};
-  codigo=normCode(codigo);const k=cliKey(name,codigo);const o=S.clients[k]||{name:name||codigo};
-  if(codigo){o.codigo=codigo;if(name)o.name=name;if(S.clients[norm(name)]&&!S.clients[norm(name)].codigo){const old=S.clients[norm(name)];if(o.lat==null&&old.lat!=null){o.lat=old.lat;o.lng=old.lng}delete S.clients[norm(name)]}}
+function nameKey(s){return norm(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Z0-9]+/g,' ').trim()}
+function byCode(c){c=normCode(c);return(c&&(S.clients||{})['C:'+c])||null}
+/* Por nombre solo si es único: hay clientes con el mismo nombre y distinto código */
+function byName(name){const n=nameKey(name);if(!n)return null;const m=Object.values(S.clients||{}).filter(c=>c.codigo&&nameKey(c.name)===n);
+  return m.length===1?m[0]:m.length?null:(S.clients||{})[norm(name)]||null}
+function findClient(codigo,name){codigo=normCode(codigo);return byCode(codigo)||(codigo?(name&&S.clients[norm(name)])||null:byName(name))}
+/* soft: solo completa lo que falta. El nombre de la base de clientes (cat) no lo cambia una lectura de cámara. */
+function rememberClient(name,lat,lng,codigo,soft){if(!name&&!codigo)return;S.clients=S.clients||{};
+  codigo=normCode(codigo);
+  if(!codigo){const b=byName(name);if(b&&b.codigo)codigo=b.codigo;else if(Object.values(S.clients).some(c=>c.codigo&&nameKey(c.name)===nameKey(name)))return}
+  const k=cliKey(name,codigo);const o=S.clients[k]||{name:name||codigo};
+  if(soft&&o.lat!=null)lat=lng=null;
+  if(codigo){o.codigo=codigo;if(name&&!o.cat&&!soft)o.name=name;if(S.clients[norm(name)]&&!S.clients[norm(name)].codigo){const old=S.clients[norm(name)];if(o.lat==null&&old.lat!=null){o.lat=old.lat;o.lng=old.lng}delete S.clients[norm(name)]}}
   if(lat!=null&&lng!=null){o.lat=lat;o.lng=lng}S.clients[k]=o}
 function normCode(c){c=String(c||'').toUpperCase().replace(/\s/g,'');if(!c)return'';const m=c.match(/^G?(\d+)$/);return m?'G'+m[1]:c}
 /* Peso total (el dato "Peso Total" de la etiqueta) */
@@ -414,15 +424,16 @@ function viewRoute(id){
 function stopCard(r,s,i,cre,enr,isNext,sp){
   const st=s.status,cls=st==='Entregado'?'s-entregado':st==='No entregado'?'s-noentregado':isNext?'next':'';
   const g=s.docs.flatMap(d=>splitG(d.guias));const gs=g.filter(x=>r.scan[codeKey(x)]).length;
+  const ed=cre||(enr&&st==='Pendiente'),muni=byCode(s.codigo)?.muni;
   return `<div class="stop ${cls}"><div class="top">
     <div class="n">${i+1}</div>
     <div class="t"><b>${esc(s.cliente)}</b>${s.codigo?` <span class="badge">${esc(s.codigo)}</span>`:''}
-      <div class="mut" style="font-size:14px">${s.docs.length} doc. · <b style="color:var(--ink)">${paqStop(s)} paquetes</b>${totStop(s)?` · <b style="color:var(--ink)">peso ${fmtQ(totStop(s))}</b>`:''}${g.length?` · guías ${gs}/${g.length}`:''}${hasC(s)?'':' · <span class="over">sin coordenadas</span>'}</div>
+      <div class="mut" style="font-size:14px">${muni?esc(titleCase(muni))+' · ':''}${s.docs.length} doc. · <b style="color:var(--ink)">${paqStop(s)} paquetes</b>${totStop(s)?` · <b style="color:var(--ink)">peso ${fmtQ(totStop(s))}</b>`:''}${g.length?` · guías ${gs}/${g.length}`:''}${hasC(s)?'':' · <span class="over">sin coordenadas</span>'}</div>
     </div>
     <span class="badge ${statusCls(st)}">${esc(isNext?'Siguiente':st)}</span>
   </div>
-  <div class="scroll" style="margin-top:8px"><table><thead><tr><th>Documento</th><th>Guías</th><th class="r">Paq.</th><th class="r">Peso</th>${cre?'<th></th>':''}</tr></thead><tbody>
-    ${s.docs.map((d,j)=>`<tr><td>${esc(d.doc)}</td><td style="white-space:normal">${splitG(d.guias).map(x=>r.scan[codeKey(x)]?`<b style="color:var(--ok)">${esc(x)}✓</b>`:esc(x)).join(' ')||'—'}</td><td class="r">${esc(d.paq)}</td><td class="r">${fmtQ(d.total)}</td>${cre?`<td class="r"><button class="link" data-act="del-doc" data-s="${s.id}" data-d="${j}" aria-label="Quitar documento">Quitar</button></td>`:''}</tr>`).join('')}
+  <div class="scroll" style="margin-top:8px"><table><thead><tr><th>Documento</th><th>Guías</th><th class="r">Paq.</th><th class="r">Peso</th>${ed?'<th></th>':''}</tr></thead><tbody>
+    ${s.docs.map((d,j)=>`<tr><td>${esc(d.doc)}</td><td style="white-space:normal">${splitG(d.guias).map(x=>r.scan[codeKey(x)]?`<b style="color:var(--ok)">${esc(x)}✓</b>`:esc(x)).join(' ')||'—'}</td><td class="r">${esc(d.paq)}</td><td class="r">${fmtQ(d.total)}</td>${ed?`<td class="r" style="white-space:nowrap"><button class="link" data-act="edit-doc" data-s="${s.id}" data-d="${j}" aria-label="Editar documento ${esc(d.doc)}">Editar</button>${cre?` &nbsp;<button class="link" data-act="del-doc" data-s="${s.id}" data-d="${j}" aria-label="Quitar documento">Quitar</button>`:''}</td>`:''}</tr>`).join('')}
   </tbody></table></div>
   ${st!=='Pendiente'||s.llegada?`<div class="mut" style="font-size:14px;margin-top:6px">${s.llegada?'Llegó '+fmtT(s.llegada):''}${s.entregado?` · ${st==='Entregado'?'Entregado':'Registrado'} ${fmtT(s.entregado)} · entrega ${dur(s.entregado-r.enRuta)} h desde salida`:''}${s.llegada&&s.entregado?` · servicio <span class="${(s.entregado-s.llegada)>(S.svcMin||30)*60000?'over':''}">${dur(s.entregado-s.llegada)}</span>`:''}${s.motivo?' · Motivo: '+esc(s.motivo):''}</div>`:''}
   <div class="row" style="margin-top:10px">
@@ -443,16 +454,16 @@ function addForm(){
 <form class="card" id="addF" autocomplete="off">
     <b>Escribir a mano</b>
     <div class="grid" style="margin-top:8px">
-      <label>Código cliente<input id="aCod" placeholder="G4762"></label>
-      <label>Cliente / destinatario<input id="aCli" list="cliList" required></label>
-      <label>Coordenadas (lat, lng)<input id="aCoord" placeholder="14.5627, -91.6849"></label>
+      <label>Código cliente<input id="aCod" placeholder="G4762" autocapitalize="characters"></label>
+      <label>Cliente / destinatario<input id="aCli" list="cliList" placeholder="Se llena con el código"></label>
+      <label>Coordenadas (opcional)<input id="aCoord" placeholder="14.5627, -91.6849"></label>
       <label>Documento<input id="aDoc" required inputmode="numeric"></label>
-      <label>Guías<input id="aGuias" placeholder="GL81695-GL81646"></label>
-      <label>Paquetes<input id="aPaq" type="number" min="1" inputmode="numeric" required></label>
-      <label>Peso total<input id="aTot" type="number" min="0" step="0.01" inputmode="decimal"></label>
+      <label>Guías (opcional)<input id="aGuias" placeholder="GL81695-GL81646"></label>
+      <label>Paquetes<input id="aPaq" type="number" min="1" inputmode="numeric" placeholder="1"></label>
+      <label>Peso total (opcional)<input id="aTot" type="number" min="0" step="0.01" inputmode="decimal"></label>
     </div>
     <datalist id="cliList">${cl.map(c=>`<option value="${esc(c.name)}">${c.codigo?esc(c.codigo):''}</option>`).join('')}</datalist>
-    <p class="err" id="aErr"></p>
+    <p class="mut" id="aHint" style="font-size:14px;margin:8px 0 0"></p><p class="err" id="aErr"></p>
     <div class="row"><button class="btn">Agregar a la ruta</button><span class="mut" style="font-size:14px">Si el cliente ya está en la ruta, el documento se suma a sus paquetes.</span></div>
   </form>
   <details class="card"><summary>Pegar varias filas desde Excel</summary>
@@ -465,8 +476,9 @@ function addForm(){
    Si el documento ya existe en ese cliente, solo suma las guías nuevas (1 paquete por guía escaneada). */
 function addDoc(r,{cliente,codigo,lat,lng,doc,guias,paq,total,scanned}){
   codigo=normCode(codigo);cliente=String(cliente||'').trim();doc=String(doc||'').trim();
-  let s=(codigo&&r.stops.find(x=>x.codigo===codigo))||(cliente&&r.stops.find(x=>norm(x.cliente)===norm(cliente)));
-  if(!s){const k=findClient(codigo,cliente);s=mkStop(cliente||k?.name||codigo,lat??k?.lat??null,lng??k?.lng??null,[]);if(codigo||k?.codigo)s.codigo=codigo||k.codigo;r.stops.push(s)}
+  const k=findClient(codigo,cliente);if(!codigo&&k?.codigo)codigo=k.codigo;if(codigo&&k?.cat)cliente=k.name; // con el código manda el nombre de la base
+  let s=(codigo&&r.stops.find(x=>x.codigo===codigo))||(cliente&&r.stops.find(x=>norm(x.cliente)===norm(cliente)&&(!codigo||!x.codigo)));
+  if(!s){s=mkStop(cliente||k?.name||codigo,lat??k?.lat??null,lng??k?.lng??null,[]);if(codigo||k?.codigo)s.codigo=codigo||k.codigo;r.stops.push(s)}
   if(codigo&&!s.codigo)s.codigo=codigo;
   if(lat!=null&&lng!=null){s.lat=lat;s.lng=lng}
   const tot=total===''||total==null||isNaN(+total)?null:+total;
@@ -485,14 +497,49 @@ function addDoc(r,{cliente,codigo,lat,lng,doc,guias,paq,total,scanned}){
 }
 const totStop=s=>s.docs.reduce((a,d)=>a+(+d.total||0),0);
 const totRoute=r=>r.stops.reduce((a,s)=>a+totStop(s),0);
+/* Al escribir el código se llena el nombre (y la coordenada) desde la base de clientes */
+function wireCode(cod,cli,co,hint){let auto=null;
+  const onCode=()=>{const k=byCode(cod.value);
+    if(k){cli.value=auto=k.name;if(co)co.value=coordTxt(k);hint.textContent='✓ '+k.name+(k.muni?' · '+titleCase(k.muni):'')}
+    else{if(auto!=null&&cli.value===auto){cli.value='';if(co)co.value=''}auto=null;hint.textContent=/\d{3,}/.test(cod.value)?'Ese código no está en la base de clientes: escribe el nombre.':''}};
+  cod.addEventListener('input',onCode);
+  cli.addEventListener('change',()=>{const k=byName(cli.value);if(k?.codigo&&!cod.value){cod.value=k.codigo;onCode()}});
+  return onCode}
+/* Editar un documento ya agregado: cliente, No. Doc, guías, paquetes y peso */
+async function editDoc(r,s,j){
+  const d=s.docs[j];if(!d)return;
+  const p=modal(`<h3>Editar documento</h3><form id="eF" autocomplete="off"><div class="grid">
+      <label>Código cliente<input id="eCod" value="${esc(s.codigo||'')}" autocapitalize="characters"></label>
+      <label>Cliente / destinatario<input id="eCli" value="${esc(s.cliente)}"></label>
+      <label>No. Doc<input id="eDoc" inputmode="numeric" value="${esc(d.doc)}"></label>
+      <label>Guías (opcional)<input id="eGui" value="${esc(d.guias||'')}"></label>
+      <label>Paquetes<input id="ePaq" type="number" min="1" inputmode="numeric" value="${esc(d.paq||1)}"></label>
+      <label>Peso total (opcional)<input id="eTot" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(d.total??'')}"></label></div>
+    <p class="mut" id="eHint" style="font-size:14px;margin:8px 0 0"></p><p class="err" id="eErr"></p>
+    <div class="actions"><button type="button" class="btn ghost" data-close="">Cancelar</button><button class="btn">Guardar cambios</button></div></form>`);
+  wireCode($('#eCod'),$('#eCli'),null,$('#eHint'));
+  $('#eF').onsubmit=e=>{e.preventDefault();const err=$('#eErr'),code=normCode($('#eCod').value),name=$('#eCli').value.trim()||byCode(code)?.name||'',doc=$('#eDoc').value.trim();
+    if(!name){err.textContent='Falta el cliente';return}
+    if(!doc){err.textContent='Falta el No. Doc';return}
+    const old=new Set(splitG(d.guias).map(codeKey)),gl=splitG($('#eGui').value),tot=$('#eTot').value;
+    if(d.scanned)gl.forEach(g=>{const k=codeKey(g);if(!old.has(k))r.scan[k]=r.scan[k]||Date.now()});
+    Object.assign(d,{doc,guias:gl.join('-'),paq:Math.max(1,parseInt($('#ePaq').value,10)||gl.length||1),total:tot===''||isNaN(+tot)?null:+tot});
+    const k=findClient(code,name),other=code&&r.stops.find(x=>x!==s&&x.codigo===code&&x.status==='Pendiente');
+    if(!other&&(code===(s.codigo||'')||(!s.codigo&&norm(name)===norm(s.cliente)))){s.cliente=name;if(code)s.codigo=code;if(!hasC(s)&&hasC(k)){s.lat=k.lat;s.lng=k.lng}}
+    else{ // otro cliente: el documento se pasa a ese cliente
+      let t=other;if(!t){t=mkStop(name,k?.lat??null,k?.lng??null,[]);if(code)t.codigo=code;if(s.docs.length===1&&s.llegada)t.llegada=s.llegada;r.stops.splice(r.stops.indexOf(s)+1,0,t)}
+      t.docs.push(d);s.docs.splice(j,1);if(!s.docs.length)r.stops=r.stops.filter(x=>x!==s);s=t}
+    rememberClient(s.cliente,s.lat,s.lng,s.codigo);save();done('ok')};
+  if(await p==='ok'){toast('Documento actualizado');viewRoute(r.id)}
+}
 function wireAddForm(r){
   const f=$('#addF'),cli=$('#aCli'),co=$('#aCoord'),cod=$('#aCod');
-  const fill=()=>{const k=findClient(cod.value,cli.value);if(!k)return;if(k.lat!=null&&!co.value)co.value=coordTxt(k);if(k.codigo&&!cod.value)cod.value=k.codigo;if(k.name&&!cli.value)cli.value=k.name};
-  cli.onchange=fill;cod.onchange=fill;
+  wireCode(cod,cli,co,$('#aHint'));
   f.onsubmit=e=>{e.preventDefault();const err=$('#aErr');
     const c=co.value.trim()?parseCoord(co.value):null;
     if(co.value.trim()&&!c){err.textContent='Coordenadas no válidas. Ej: 14.5627, -91.6849';return}
-    const paq=parseInt($('#aPaq').value,10);if(!(paq>0)){err.textContent='Ingresa la cantidad de paquetes';return}
+    if(!cli.value.trim()&&!byCode(cod.value)){err.textContent='Escribe el código del cliente o su nombre';return}
+    const paq=parseInt($('#aPaq').value,10)||splitG($('#aGuias').value).length||1; // vacío: 1 por guía
     addDoc(r,{cliente:cli.value,codigo:cod.value,lat:c?.lat,lng:c?.lng,doc:$('#aDoc').value,guias:$('#aGuias').value,paq,total:$('#aTot').value});
     save();toast('Documento agregado');viewRoute(r.id);setTimeout(()=>$('#aCod')?.focus(),0)};
 }
@@ -697,7 +744,7 @@ let rotPref=0;try{rotPref=[0,90,270].includes(+localStorage.getItem('rutasRot'))
 /* Junta varias lecturas: por cada dato gana el valor más repetido (en No. Doc se prefieren 7 dígitos) */
 function mergeVotes(list){
   const out={};for(const k of['guia','codigo','doc','dest','total']){const c={};
-    list.forEach(v=>{const x=v[k];if(x==null||x==='')return;const key=String(x);c[key]=(c[key]||{v:x,n:0});c[key].n+=1+(k==='doc'&&key.length===7?.5:0)+(k==='dest'?key.length/100:0)});
+    list.forEach(v=>{const x=v[k];if(x==null||x==='')return;const key=String(x);c[key]=(c[key]||{v:x,n:0});c[key].n+=1+(k==='doc'&&key.length===7?.5:0)+(k==='codigo'&&byCode(key)?.6:0)+(k==='dest'?key.length/100:0)});
     const top=Object.values(c).sort((a,b)=>b.n-a.n)[0];out[k]=top?top.v:null}
   out.score=['guia','codigo','doc','dest','total'].filter(k=>out[k]!=null&&out[k]!=='').length;return out}
 async function barcodeRead(src){
@@ -729,7 +776,7 @@ async function ocrScanner(r){
   /* Un solo lector: guía, código de cliente, destinatario, No. Doc y peso total. Si la guía ya está en la ruta se marca como cargada; si no, se agrega. */
   let stream=null,alive=true,reading=false,found=null,lastMsg='',added=0;
   const p=modal(`<h3>Escanear con la cámara</h3>
-    <p class="mut" style="margin:0;font-size:14px">Apunta a la guía o a la hoja de despacho. Se leen guía, código de cliente, destinatario, No. Doc y peso total. Si la guía ya está en la ruta se marca como cargada; si es nueva, se agrega.</p>
+    <p class="mut" style="margin:0;font-size:14px">Apunta a la guía o a la hoja de despacho. Con el código de cliente se llena el nombre desde tu base; la guía y el peso son opcionales. Si la guía ya está en la ruta se marca como cargada; si es nueva, se agrega.</p>
     <div class="cam"><video id="oV" playsinline muted autoplay></video><div class="aim"></div><div class="ocrbar" id="oBar"></div></div>
     <div id="oSt" class="gps">Iniciando cámara…</div>
     <div class="row"><button class="btn" id="oCap">Leer ahora</button>
@@ -738,14 +785,14 @@ async function ocrScanner(r){
     <form id="oF" class="card" hidden style="margin:0">
       <b>Revisa los datos leídos</b>
       <div class="grid" style="margin-top:8px">
-        <label>Guía<input id="oGuia" placeholder="GL81695"></label>
+        <label>Guía (opcional)<input id="oGuia" placeholder="GL81695"></label>
         <label>Código cliente<input id="oCod" placeholder="G4762"></label>
         <label>No. Doc<input id="oDoc" inputmode="numeric" required></label>
-        <label>Destinatario<input id="oDest" required></label>
-        <label>Peso total<input id="oTot" type="number" step="0.01" inputmode="decimal"></label>
+        <label>Destinatario<input id="oDest"></label>
+        <label>Peso total (opcional)<input id="oTot" type="number" step="0.01" inputmode="decimal"></label>
         <label>Paquetes<input id="oPaq" type="number" min="1" value="1" inputmode="numeric"></label>
       </div>
-      <p class="err" id="oErr"></p>
+      <p class="mut" id="oHint" style="font-size:14px;margin:8px 0 0"></p><p class="err" id="oErr"></p>
       <div class="actions"><button type="button" class="btn ghost" id="oSkip">Descartar</button><button class="btn mint">Agregar a la ruta</button></div>
     </form>
     <div id="oLog" style="font-size:14px;display:grid;gap:4px"></div>
@@ -760,11 +807,14 @@ async function ocrScanner(r){
     V.srcObject=stream;await V.play().catch(()=>{});setBase('Apunta a la guía o a la hoja… <span class="mut">(lectura automática)</span>')}
   catch(e){setBase(camErr(e)+'<br>Mientras tanto puedes usar <b>Tomar foto</b>: la foto se lee igual.','over');$('#oAuto').checked=false;$('.cam',dlg).style.display='none'}
 
+  const onCode=wireCode($('#oCod'),$('#oDest'),null,$('#oHint'));
   const fill=res=>{found=res;$('#oF').hidden=false;
+    let k=byCode(res.codigo);
+    if(!k&&res.dest){const n=byName(res.dest);if(n?.cat){k=n;res.codigo=n.codigo}} // código mal leído, pero el nombre sí está en la base
     $('#oGuia').value=res.guia||'';$('#oCod').value=res.codigo||'';$('#oDoc').value=res.doc||'';
-    const k=findClient(res.codigo,res.dest);$('#oDest').value=res.dest||k?.name||'';
+    $('#oDest').value=res.dest||'';onCode();
     $('#oTot').value=res.total??'';$('#oPaq').value=1;$('#oErr').textContent='';
-    const faltan=[['guía',res.guia],['código',res.codigo],['No. Doc',res.doc],['destinatario',res.dest||k?.name],['peso total',res.total]].filter(x=>x[1]==null||x[1]==='').map(x=>x[0]);
+    const faltan=[...(k||res.dest?[]:[['código',res.codigo]]),['No. Doc',res.doc],['destinatario',res.dest||k?.name]].filter(x=>x[1]==null||x[1]==='').map(x=>x[0]);
     const pre=res.guia?`Guía nueva <b>${esc(res.guia)}</b>. `:'';
     setSt(pre+(faltan.length?`Leído. Falta: <b>${faltan.join(', ')}</b> — complétalo o lee de nuevo.`:'Datos completos. Revisa y pulsa <b>Agregar a la ruta</b>.'),faltan.length||pre?'':'okc');
     try{navigator.vibrate&&navigator.vibrate(120)}catch(e){}};
@@ -787,13 +837,15 @@ async function ocrScanner(r){
       const rots=[rotPref,...[0,90,270].filter(x=>x!==rotPref)];let best=null,bestRot=rotPref;
       for(const rot of rots){if(manual&&best)setSt(`Probando la imagen girada ${rot}°…`);
         const r2=await ocrRead(prepCanvas(src,w,h,rot),manual);if(!best||r2.score>best.score){best=r2;bestRot=rot}
-        if(best.score>=4||!alive)break}
+        if(best.score>=4||(best.doc&&byCode(best.codigo))||!alive)break}
       if(best.score>=3&&bestRot!==rotPref){rotPref=bestRot;try{localStorage.setItem('rutasRot',rotPref)}catch(e){}}
       if(bc){if(!best.guia)best.score++;best.guia=bc}
       if(!manual){ // en vivo se juntan varias lecturas y se toma el valor que más se repite en cada dato
         if(best.score>=2)votes.push(best);
         if(votes.length<2&&best.score<5)return;
         best=mergeVotes(votes);votes=[]}
+      // "G17363" leído como "GL7363" no es una guía: es el mismo código de cliente
+      if(best.guia&&best.guia!==bc&&/^G1/.test(best.codigo||'')&&best.guia==='GL'+best.codigo.slice(2))best.guia=null;
       if(alive)handle(best,manual)}
     catch(e){setSt(esc(e.message),'over')}
     finally{reading=false;bar.style.width='0'}};
@@ -810,7 +862,7 @@ async function ocrScanner(r){
     $('#oF').onsubmit=e=>{e.preventDefault();
       const doc=$('#oDoc').value.replace(/\D/g,''),dest=$('#oDest').value.trim(),cod=$('#oCod').value.trim(),gl=$('#oGuia').value.trim().toUpperCase();
       if(!doc){$('#oErr').textContent='Falta el No. Doc';return}
-      if(!dest&&!cod){$('#oErr').textContent='Falta el destinatario o el código de cliente';return}
+      if(!dest&&!byCode(cod)){$('#oErr').textContent='Falta el destinatario (el código no está en la base)';return}
       const paq=Math.max(1,parseInt($('#oPaq').value,10)||1);
       const res=addDoc(r,{cliente:dest,codigo:cod,doc,guias:gl,paq,total:$('#oTot').value,scanned:true});
       save();added++;
@@ -857,6 +909,7 @@ app.addEventListener('click',async e=>{
     toast(`Ruta optimizada: ${fmtKm(after*1.3)} km estimados${before&&before-after>0.05?` (ahorro ≈ ${fmtKm((before-after)*1.3)} km)`:''}`);viewRoute(r.id);break}
   case 'up':case 'down':{const i=r.stops.indexOf(s),j=act==='up'?i-1:i+1;[r.stops[i],r.stops[j]]=[r.stops[j],r.stops[i]];save();viewRoute(r.id);break}
   case 'del-doc':{s.docs.splice(+b.dataset.d,1);if(!s.docs.length)r.stops=r.stops.filter(x=>x!==s);save();viewRoute(r.id);break}
+  case 'edit-doc':await editDoc(r,s,+b.dataset.d);break;
   case 'coords':{const p=modal(`<h3>Coordenadas · ${esc(s.cliente)}</h3><label>Latitud, longitud (o pega un enlace de Google Maps)<input id="cIn" value="${esc(coordTxt(s))}"></label><p class="err" id="cErr"></p><div class="actions"><button class="btn ghost" data-close="">Cancelar</button><button class="btn" id="cOk">Guardar</button></div>`);
     $('#cOk').onclick=()=>{const c=parseCoord($('#cIn').value.replace(/.*@/,''));if(!c){$('#cErr').textContent='No se reconoce la coordenada';return}s.lat=c.lat;s.lng=c.lng;rememberClient(s.cliente,c.lat,c.lng,s.codigo);save();done('ok')};
     if(await p==='ok')viewRoute(r.id);break}
@@ -942,6 +995,64 @@ function exportXls(rows){
   download(`reporte-rutas-${todayStr()}.xls`,`\ufeff<html><head><meta charset="utf-8"></head><body>${t}</body></html>`,'application/vnd.ms-excel');
 }
 
+/* ============ base de clientes ============ */
+let qCli='';
+const keepY=()=>{const y=scrollY;viewSettings();scrollTo(0,y)};
+async function editClient(key){
+  const c=key?S.clients[key]:{};
+  const p=modal(`<h3>${key?'Editar cliente':'Agregar cliente'}</h3><form id="kF" autocomplete="off"><div class="grid">
+      <label>Código<input id="kC" value="${esc(c.codigo||'')}" placeholder="G4762" autocapitalize="characters"></label>
+      <label>Nombre<input id="kN" value="${esc(c.name||'')}" required></label>
+      <label>Departamento<input id="kD" value="${esc(c.dep||'')}"></label>
+      <label>Municipio<input id="kM" value="${esc(c.muni||'')}"></label>
+      <label>Coordenadas (opcional)<input id="kG" value="${esc(coordTxt(c))}" placeholder="14.5627, -91.6849"></label></div>
+    <p class="err" id="kErr"></p><div class="actions"><button type="button" class="btn ghost" data-close="">Cancelar</button><button class="btn">Guardar</button></div></form>`);
+  $('#kF').onsubmit=e=>{e.preventDefault();const code=normCode($('#kC').value),name=$('#kN').value.trim(),g=$('#kG').value.trim(),co=g?parseCoord(g.replace(/.*@/,'')):null,nk=cliKey(name,code);
+    if(!name){$('#kErr').textContent='Falta el nombre';return}
+    if(g&&!co){$('#kErr').textContent='Coordenadas no válidas. Ej: 14.5627, -91.6849';return}
+    if(nk!==key&&S.clients[nk]){$('#kErr').textContent=`Ya existe: ${S.clients[nk].name}`;return}
+    const o={name,...(code?{codigo:code,cat:1}:{}),dep:$('#kD').value.trim(),muni:$('#kM').value.trim(),...(co||{})};
+    if(key)delete S.clients[key];S.clients[nk]=o;
+    if(code)S.routes.forEach(r=>{if(r.status==='Creada')r.stops.forEach(s=>{if(s.codigo===code){s.cliente=name;if(co){s.lat=co.lat;s.lng=co.lng}}})});
+    save();done('ok')};
+  if(await p==='ok'){toast('Cliente guardado');keepY()}
+}
+/* Lee la primera hoja de un .xlsx sin librerías (es un zip con XML) */
+async function readXlsx(buf){
+  const v=new DataView(buf),u=new Uint8Array(buf),td=new TextDecoder();let e=u.length-22;while(e>=0&&v.getUint32(e,true)!==0x06054b50)e--;
+  if(e<0)throw new Error('No es un archivo .xlsx');
+  const files={};let p=v.getUint32(e+16,true);
+  for(let i=v.getUint16(e+10,true);i>0;i--){const n=v.getUint16(p+28,true);files[td.decode(u.subarray(p+46,p+46+n))]={m:v.getUint16(p+10,true),s:v.getUint32(p+20,true),o:v.getUint32(p+42,true)};p+=46+n+v.getUint16(p+30,true)+v.getUint16(p+32,true)}
+  const xml=async name=>{const f=files[name];if(!f)return null;const a=f.o+30+v.getUint16(f.o+26,true)+v.getUint16(f.o+28,true),d=u.subarray(a,a+f.s);
+    const t=f.m?await new Response(new Blob([d]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text():td.decode(d);return new DOMParser().parseFromString(t,'application/xml')};
+  const tags=(x,t)=>x?[...x.getElementsByTagNameNS('*',t)]:[],txt=x=>tags(x,'t').filter(t=>t.parentNode.localName!=='rPh').map(t=>t.textContent).join('');
+  const ss=tags(await xml('xl/sharedStrings.xml'),'si').map(txt);
+  const wb=await xml('xl/workbook.xml'),rid=tags(wb,'sheet')[0]?.getAttribute('r:id'),rel=tags(await xml('xl/_rels/workbook.xml.rels'),'Relationship').find(x=>x.getAttribute('Id')===rid)?.getAttribute('Target')||'worksheets/sheet1.xml';
+  const sh=await xml(rel[0]==='/'?rel.slice(1):'xl/'+rel);if(!sh)throw new Error('No se encontró la hoja');
+  return tags(sh,'row').map(r=>{const o=[];tags(r,'c').forEach((c,i)=>{const L=(c.getAttribute('r')||'').replace(/\d/g,'');const n=L?[...L].reduce((a,ch)=>a*26+ch.charCodeAt(0)-64,0)-1:i;
+    const t=c.getAttribute('t'),val=tags(c,'v')[0]?.textContent??'';o[n]=t==='s'?ss[+val]??'':t==='inlineStr'?txt(c):val});return Array.from(o,x=>String(x??'').trim())})}
+function readCsv(t){t=t.replace(/^\ufeff/,'');const l1=t.split('\n')[0],sep=['\t',';',','].sort((a,b)=>l1.split(b).length-l1.split(a).length)[0];
+  return t.split(/\r?\n/).map(l=>{const o=[];let c='',q=false;for(let i=0;i<l.length;i++){const ch=l[i];if(ch==='"'){if(q&&l[i+1]==='"'){c+='"';i++}else q=!q}else if(ch===sep&&!q){o.push(c.trim());c=''}else c+=ch}o.push(c.trim());return o})}
+function loadClients(rows){
+  let h=-1,ix={};
+  for(let i=0;i<Math.min(rows.length,15)&&h<0;i++){const H=rows[i].map(nameKey),f=re=>H.findIndex(x=>re.test(x));const cod=f(/^(ID|COD)/),nom=H.findIndex((x,j)=>j!==cod&&/CLIENTE|NOMBRE|DESTINATARIO/.test(x));
+    if(cod>=0&&nom>=0){h=i;ix={cod,nom,dep:f(/^DEP/),muni:f(/^MUNI/),lat:f(/^LAT/),lng:f(/^(LON|LNG)/),co:f(/^COORD/)}}}
+  if(h<0)throw new Error('No se encontraron las columnas Id (o Código) y Cliente (o Nombre)');
+  const res={nuevos:0,act:0};
+  for(const c of rows.slice(h+1)){const code=normCode(c[ix.cod]),name=(c[ix.nom]||'').replace(/\s+/g,' ');if(!code||!name)continue;
+    const k='C:'+code,old=S.clients[k],o={...(old||{}),name,codigo:code,cat:1};
+    if(ix.dep>=0)o.dep=c[ix.dep]||'';if(ix.muni>=0)o.muni=c[ix.muni]||'';
+    const co=ix.lat>=0&&ix.lng>=0&&c[ix.lat]&&c[ix.lng]?parseCoord(num(c[ix.lat])+', '+num(c[ix.lng])):ix.co>=0?parseCoord(c[ix.co]):null;if(co){o.lat=co.lat;o.lng=co.lng}
+    S.clients[k]=o;old?res.act++:res.nuevos++}
+  // los que estaban guardados solo por nombre se unen a su código
+  for(const[k,c]of Object.entries(S.clients))if(!c.codigo){const m=Object.values(S.clients).filter(x=>x.codigo&&nameKey(x.name)===nameKey(c.name));if(m.length===1){if(m[0].lat==null&&c.lat!=null){m[0].lat=c.lat;m[0].lng=c.lng}delete S.clients[k]}}
+  S.routes.forEach(r=>{if(r.status==='Creada')r.stops.forEach(s=>{const k=s.codigo?byCode(s.codigo):byName(s.cliente);if(k?.cat){s.codigo=k.codigo;s.cliente=k.name;if(!hasC(s)&&hasC(k)){s.lat=k.lat;s.lng=k.lng}}})});
+  return res}
+$('#cliFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{const rows=/\.xlsx$/i.test(f.name)?await readXlsx(await f.arrayBuffer()):readCsv(await f.text());const n=loadClients(rows);
+    if(!(n.nuevos+n.act))throw new Error('el archivo no tiene clientes');save();keepY();toast(`Base cargada: ${n.nuevos} nuevos, ${n.act} actualizados`)}
+  catch(x){toast('No se pudo cargar: '+x.message,1)}};
+
 /* ============ vista: ajustes ============ */
 function viewSettings(){
   const cl=Object.entries(S.clients||{}).sort((a,b)=>a[1].name.localeCompare(b[1].name));
@@ -967,10 +1078,12 @@ function viewSettings(){
     <label>Tiempo de servicio permitido (minutos)<input id="sM" type="number" min="1" value="${S.svcMin||30}"></label>
     <label>Velocidad promedio para estimar (km/h)<input id="sV" type="number" min="5" value="${S.speed||30}"></label>
   </div>
-  <h2>Clientes guardados</h2>
-  <p class="mut" style="margin-top:-6px">Se recuerdan al agregarlos a una ruta, con sus coordenadas.</p>
-  <table class="stack"><thead><tr><th>Cliente</th><th>Código</th><th>Coordenadas</th><th></th></tr></thead><tbody>
-  ${cl.map(([k,c])=>`<tr><td>${esc(c.name)}</td><td>${esc(c.codigo||'')}</td><td>${c.lat!=null?`<a href="${mapsUrl(c)}" target="_blank" rel="noopener">${coordTxt(c)}</a>`:'—'}</td><td class="r"><button class="link" data-c="${esc(k)}">Quitar</button></td></tr>`).join('')||'<tr><td class="mut">Sin clientes</td></tr>'}
+  <h2 id="clientes">Base de clientes · ${cl.length}</h2>
+  <p class="mut" style="margin-top:-6px">Con el código, la app llena sola el nombre del cliente. La coordenada se guarda en la primera entrega.</p>
+  <div class="row card"><button class="btn" id="cImp">Cargar Excel de clientes</button><button class="btn ghost" id="cNew">+ Agregar cliente</button><span class="mut" style="font-size:14px">Columnas: Id, Cliente, Departamento, Municipio (y si quieres Latitud, Longitud). Al cargar otra vez se actualiza, no se duplica.</span></div>
+  <input id="cQ" placeholder="Buscar por código, nombre o municipio" style="max-width:520px;margin:10px 0" value="${esc(qCli)}">
+  <table class="stack" id="cT"><thead><tr><th>Cliente</th><th>Código</th><th>Municipio</th><th>Coordenadas</th><th></th></tr></thead><tbody>
+  ${cl.map(([k,c])=>`<tr data-q="${esc(nameKey([c.codigo,c.name,c.muni,c.dep].join(' ')))}"><td>${esc(c.name)}</td><td>${esc(c.codigo||'—')}</td><td>${esc(titleCase(c.muni)||'—')}</td><td>${c.lat!=null?`<a href="${mapsUrl(c)}" target="_blank" rel="noopener">${coordTxt(c)}</a>`:'—'}</td><td class="r" style="white-space:nowrap"><button class="link" data-ce="${esc(k)}">Editar</button> &nbsp;<button class="link" data-c="${esc(k)}">Quitar</button></td></tr>`).join('')||'<tr><td class="mut">Sin clientes</td></tr>'}
   </tbody></table>
   <h2>Conexión a Google Sheets</h2>
   <div class="card">
@@ -986,7 +1099,10 @@ function viewSettings(){
   <div class="row card"><button class="btn" id="bkE">Descargar respaldo completo</button><button class="btn ghost" id="bkI">Restaurar / importar</button><span class="sp"></span><button class="btn danger" id="bkX">Borrar todo</button></div>
   <p class="mut" style="font-size:14px">Los datos y evidencias se guardan en este dispositivo. Usa “Exportar ruta” para pasar una ruta de la oficina al teléfono del piloto y de regreso con sus evidencias.</p>`;
   app.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{S.vehicles.splice(+b.dataset.v,1);save();viewSettings()});
-  app.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>{delete S.clients[b.dataset.c];save();viewSettings()});
+  app.querySelectorAll('[data-c]').forEach(b=>b.onclick=async()=>{const c=S.clients[b.dataset.c];if(!await ask('Quitar cliente',`Se quitará ${c.name} de la base de clientes.`,'Quitar',1))return;delete S.clients[b.dataset.c];save();keepY()});
+  app.querySelectorAll('[data-ce]').forEach(b=>b.onclick=()=>editClient(b.dataset.ce));
+  const cq=$('#cQ'),cf=()=>{qCli=cq.value;const q=nameKey(qCli);app.querySelectorAll('#cT tr[data-q]').forEach(tr=>tr.style.display=!q||tr.dataset.q.includes(q)?'':'none')};cq.oninput=cf;cf();
+  $('#cNew').onclick=()=>editClient(null);$('#cImp').onclick=()=>$('#cliFile').click();
   $('#vF').onsubmit=e=>{e.preventDefault();const p=norm($('#vP').value).replace(/\s/g,'');if(S.vehicles.some(v=>v.placa===p)){toast('Esa placa ya existe',1);return}S.vehicles.push({placa:p,tipo:$('#vT').value,piloto:''});save();viewSettings()};
   app.querySelectorAll('[data-vp]').forEach(s=>s.onchange=()=>{S.vehicles[+s.dataset.vp].piloto=s.value;save();toast('Piloto habitual guardado')});
   app.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{S.pilots.splice(+b.dataset.p,1);save();viewSettings()});
@@ -1058,7 +1174,7 @@ function applyRemote(rr){
   rr.dirty=false;rr.scan=rr.scan||{};snap[rr.id]=routeJson(rr);
   if(i>=0)S.routes[i]=rr;else S.routes.push(rr);
   const n=parseInt(String(rr.id).replace(/\D/g,''),10);if(n>=S.seq)S.seq=n+1;
-  rr.stops.forEach(s=>{const k=norm(s.cliente);if(!S.clients[k])rememberClient(s.cliente,s.lat,s.lng,s.codigo)});
+  rr.stops.forEach(s=>{const k=norm(s.cliente);if(!S.clients[k])rememberClient(s.cliente,s.lat,s.lng,s.codigo,true)});
   return true}
 async function sync(){
   if(!connected()){updSyncBadge();return}
