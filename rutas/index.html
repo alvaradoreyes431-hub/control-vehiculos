@@ -664,11 +664,16 @@ function parseLabel(txt){
     // en la etiqueta el código va justo antes de "No. Doc": "G17400, No. Doc. 1527281" (a veces se pierde la G)
     ...all(/(?:^|[^0-9A-Z])[G6C]?\s?([0-9]{4,5})\s?[,.]?\s*N[O0][.,]?\s?D[O0][CEG]/gm,m=>'G'+m[1])]);
   /* No. Doc: se prefiere el que más se repite y que tenga 7 dígitos */
-  const pick=arr=>{const c={};arr.forEach(v=>c[v]=(c[v]||0)+1+(v.length===7?.5:0));return Object.keys(c).sort((a,b)=>c[b]-c[a])[0]||null};
-  let doc=pick(all(/D[O0][CEG](?:UMENTO)?\s?[.:,]?\s?([0-9OILSBZ]{6,8})(?![0-9])/g,m=>{const d=dig(m[1]);return d.length>=6?d:null}));
+  const pick=arr=>{const c={};arr.forEach(v=>c[v]=(c[v]||0)+1+(v.length===7?1.5:0));return Object.keys(c).sort((a,b)=>c[b]-c[a])[0]||null};
+  // los documentos tienen 7 dígitos: si se leen 8 con un dígito repetido (15277281) se quita la repetición (1527281)
+  const fix7=d=>d.length===8&&/(\d)\1/.test(d)?d.replace(/(\d)\1/,'$1'):d;
+  let doc=pick(all(/D[O0][CEG](?:UMENTO)?\s?[.:,]?\s?([0-9OILSBZ]{6,8})(?![0-9])/g,m=>{const d=fix7(dig(m[1]));return d.length>=6?d:null}));
   if(!doc)doc=pick(all(/(?:^|[^0-9])(1[0-9]{6})(?![0-9])/g,m=>m[1]));
-  let dest=null;const md=T.match(/DESTINATARIO\s?[:.;]?\s?([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ .]{2,60})/);
-  if(md)dest=md[1].split(/\s{2,}|DIRECCI|TEL[EÉ]F/)[0].trim();
+  let dest=null;const md=T.match(/D[E3]ST[I1L]N[A4]T[A4]R[I1L][O0]\s?[:.;,]?\s?([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ .]{2,60})/);
+  if(md){dest=md[1].split(/\s{2,}|DIRECCI|TEL[EÉ]F/)[0].trim();
+    // el nombre se corta en la etiqueta: "Moto Repuestos B" / "ikers" → "Moto Repuestos Bikers"
+    const raw=String(txt||'').split('\n').map(l=>l.trim());const i=raw.findIndex(l=>/d[e3]st[i1l]natar/i.test(l));
+    const nx=i>=0?(raw.slice(i+1).find(l=>l)||''):'';if(/^[a-záéíóúñ]{2,15}$/.test(nx)&&/(^|\s)\S{1,2}$/.test(dest))dest+=nx.toUpperCase()} // solo si la línea termina en una palabra cortada
   if(!dest){ // hoja de despacho: nombre en la línea que sigue a "G4762/PANEL" y "/Xela/"
     const stop=/PANEL|PICKUP|CAMION|MOTO|XELA|LLANTA|FECHA|IMPRESI|DESPACH|OBSERV|PRODUCTO|CODIGO|DOC|QTY|TOTAL|FRIMSA|EXPRESS|REPUEST/;
     const i0=lines.findIndex(l=>/G\s?[0-9]{3,5}\s?\//.test(l));
@@ -685,11 +690,16 @@ function parseLabel(txt){
 async function ocrRead(canvas,thorough){
   const w=await loadOcr();
   const run=async psm=>{await w.setParameters({tessedit_pageseg_mode:psm});return parseLabel((await w.recognize(canvas)).data.text)};
-  let a=await run(thorough?'3':'11');
-  if(thorough&&a.score<5){const b=await run('11');
-    for(const k of['guia','codigo','doc','dest','total'])if(a[k]==null||a[k]==='')a[k]=b[k];
-    a.score=['guia','codigo','doc','dest','total'].filter(k=>a[k]!=null&&a[k]!=='').length}
-  return a}
+  const a=await run('11');if(!thorough)return a;
+  // en foto se lee también por bloques y se combinan; en empate gana la lectura dispersa (psm 11), que confunde menos ":" con "7"
+  return mergeVotes([a,await run('3')])}
+let rotPref=0;try{rotPref=[0,90,270].includes(+localStorage.getItem('rutasRot'))?+localStorage.getItem('rutasRot'):0}catch(e){}
+/* Junta varias lecturas: por cada dato gana el valor más repetido (en No. Doc se prefieren 7 dígitos) */
+function mergeVotes(list){
+  const out={};for(const k of['guia','codigo','doc','dest','total']){const c={};
+    list.forEach(v=>{const x=v[k];if(x==null||x==='')return;const key=String(x);c[key]=(c[key]||{v:x,n:0});c[key].n+=1+(k==='doc'&&key.length===7?.5:0)+(k==='dest'?key.length/100:0)});
+    const top=Object.values(c).sort((a,b)=>b.n-a.n)[0];out[k]=top?top.v:null}
+  out.score=['guia','codigo','doc','dest','total'].filter(k=>out[k]!=null&&out[k]!=='').length;return out}
 async function barcodeRead(src){
   if(!('BarcodeDetector' in window))return null;
   try{const codes=await new BarcodeDetector().detect(src);for(const c of codes){const m=String(c.rawValue).toUpperCase().match(/GL\s?-?\s?(\d{4,6})/);if(m)return'GL'+m[1]}}catch(e){}
@@ -766,15 +776,24 @@ async function ocrScanner(r){
     if(!manual&&(res.score<2||!(res.doc||res.guia)))return; // lectura automática: espera algo claro
     if(!manual&&!res.guia&&res.doc&&r.stops.some(s=>s.docs.some(d=>String(d.doc)===res.doc))){if(lastMsg!==res.doc)setSt(`Doc ${esc(res.doc)} ya está en la ruta.`);lastMsg=res.doc;return}
     fill(res)};
+  let votes=[];
   const readFrom=async(src,w,h,manual,tryRot)=>{
     if(reading)return;reading=true;bar.style.width='0';
     try{
       const bc=await barcodeRead(src); // el código de barras de la etiqueta da la guía exacta (Chrome en Android)
       if(bc&&guiasRoute(r).some(x=>x.k===codeKey(bc))){handle({guia:bc,score:1},manual);return} // ya está: solo se marca
       if(manual)setSt('Leyendo texto…');
-      let best=await ocrRead(prepCanvas(src,w,h,0),manual);
-      if(tryRot&&best.score<3)for(const rot of[90,270]){if(manual)setSt(`Probando la imagen girada ${rot}°…`);const r2=await ocrRead(prepCanvas(src,w,h,rot),manual);if(r2.score>best.score)best=r2;if(best.score>=3)break}
+      /* La etiqueta puede estar de lado: se prueba primero la posición que funcionó la última vez y luego las otras */
+      const rots=[rotPref,...[0,90,270].filter(x=>x!==rotPref)];let best=null,bestRot=rotPref;
+      for(const rot of rots){if(manual&&best)setSt(`Probando la imagen girada ${rot}°…`);
+        const r2=await ocrRead(prepCanvas(src,w,h,rot),manual);if(!best||r2.score>best.score){best=r2;bestRot=rot}
+        if(best.score>=4||!alive)break}
+      if(best.score>=3&&bestRot!==rotPref){rotPref=bestRot;try{localStorage.setItem('rutasRot',rotPref)}catch(e){}}
       if(bc){if(!best.guia)best.score++;best.guia=bc}
+      if(!manual){ // en vivo se juntan varias lecturas y se toma el valor que más se repite en cada dato
+        if(best.score>=2)votes.push(best);
+        if(votes.length<2&&best.score<5)return;
+        best=mergeVotes(votes);votes=[]}
       if(alive)handle(best,manual)}
     catch(e){setSt(esc(e.message),'over')}
     finally{reading=false;bar.style.width='0'}};
