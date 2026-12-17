@@ -200,7 +200,8 @@ function rememberClient(name,lat,lng,codigo){if(!name&&!codigo)return;S.clients=
   if(codigo){o.codigo=codigo;if(name)o.name=name;if(S.clients[norm(name)]&&!S.clients[norm(name)].codigo){const old=S.clients[norm(name)];if(o.lat==null&&old.lat!=null){o.lat=old.lat;o.lng=old.lng}delete S.clients[norm(name)]}}
   if(lat!=null&&lng!=null){o.lat=lat;o.lng=lng}S.clients[k]=o}
 function normCode(c){c=String(c||'').toUpperCase().replace(/\s/g,'');if(!c)return'';const m=c.match(/^G?(\d+)$/);return m?'G'+m[1]:c}
-const fmtQ=n=>n==null||n===''||isNaN(n)?'—':'Q'+(+n).toLocaleString('es-GT',{minimumFractionDigits:2,maximumFractionDigits:2});
+/* Peso total (el dato "Peso Total" de la etiqueta) */
+const fmtQ=n=>n==null||n===''||isNaN(n)?'—':(+n).toLocaleString('es-GT',{maximumFractionDigits:2});
 
 /* IndexedDB para fotos y firmas */
 const idb=new Promise((res,rej)=>{try{const q=indexedDB.open('rutasEntregaEv',1);q.onupgradeneeded=()=>q.result.createObjectStore('ev');q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)}catch(e){rej(e)}});
@@ -316,7 +317,7 @@ function viewRoute(id){
     <div class="kpis">
       <div class="kpi"><div class="num">${r.stops.length}</div><small>clientes · ${docsRoute(r)} documentos</small></div>
       <div class="kpi"><div class="num">${paqRoute(r)}</div><small>paquetes en ruta</small></div>
-      ${totRoute(r)?`<div class="kpi"><div class="num" style="font-size:clamp(22px,4vw,32px)">${fmtQ(totRoute(r))}</div><small>valor de la ruta</small></div>`:''}
+      ${totRoute(r)?`<div class="kpi"><div class="num" style="font-size:clamp(22px,4vw,32px)">${fmtQ(totRoute(r))}</div><small>peso total de la ruta</small></div>`:''}
       <div class="kpi"><div class="num">${kmRec(r)!=null?fmtKm(kmRec(r)):(ek!=null?'≈'+fmtKm(ek*1.3):'—')}</div><small>${kmRec(r)!=null?'km recorridos':'km estimados'}</small></div>
       <div class="kpi"><div class="num" ${enr?`data-since="${r.enRuta}"`:''}>${r.enRuta?dur(tRuta(r)):(ek!=null?'≈'+dur(ek*1.3/(S.speed||30)*3600000):'—')}</div><small>${r.enRuta?(fin?'tiempo total en ruta':'tiempo en ruta (en curso)'):'manejo estimado'}</small></div>
       ${r.enRuta?`<div class="kpi"><div class="num">${doneStops(r)}/${r.stops.length}</div><small>clientes atendidos</small></div>`:''}
@@ -334,7 +335,9 @@ function viewRoute(id){
     <div class="step ${cre?'act':'done'}"><h3><span>1</span>Escanear paquetes</h3>
       <div class="bar"><b style="width:${sp.t?sp.n/sp.t*100:0}%"></b></div>
       <p class="mut" style="margin:0 0 8px">${sp.n} de ${sp.t} guías escaneadas</p>
-      ${cre?`<div class="row"><input id="scanIn" placeholder="Escanea o escribe la guía (Enter)" autocomplete="off" style="flex:1 1 180px"><button class="btn ghost sm" data-act="scan-cam">Leer con cámara</button></div>
+      ${cre?`<button class="btn mint" style="width:100%;margin-bottom:8px" data-act="scan-cam">Escanear con la cámara</button>
+      <p class="mut" style="font-size:13px;margin:0 0 8px">Lee guía, código de cliente, destinatario, No. Doc y peso total. Marca las guías de la ruta y agrega las nuevas.</p>
+      <div class="row"><input id="scanIn" placeholder="O escribe la guía / usa lector (Enter)" autocomplete="off" style="flex:1 1 180px"></div>
       <div class="row" style="margin-top:6px"><button class="link" data-act="scan-all">Marcar todas</button><button class="link" data-act="scan-clear">Reiniciar</button></div>`:''}
     </div>
     <div class="step ${cre?'act':'done'}"><h3><span>2</span>Placa e inicio de ruta</h3>
@@ -359,7 +362,7 @@ function viewRoute(id){
 
   <h2>Clientes y documentos ${cre?'<span class="mut" style="font-size:15px;font-weight:400">· orden de visita</span>':''}</h2>
   ${r.stops.map((s,i)=>stopCard(r,s,i,cre,enr,s.id===nextId,sp)).join('')||'<p class="mut">Agrega documentos para armar la ruta.</p>'}
-  ${r.stops.length?`<div class="card row"><b class="sp">Total ruta</b><span>${r.stops.length} clientes · ${docsRoute(r)} documentos · <b>${paqRoute(r)} paquetes</b>${totRoute(r)?` · <b>${fmtQ(totRoute(r))}</b>`:''}</span></div>`:''}
+  ${r.stops.length?`<div class="card row"><b class="sp">Total ruta</b><span>${r.stops.length} clientes · ${docsRoute(r)} documentos · <b>${paqRoute(r)} paquetes</b>${totRoute(r)?` · <b>peso ${fmtQ(totRoute(r))}</b>`:''}</span></div>`:''}
   ${cre?addForm():''}`;
 
   if(cre){
@@ -384,11 +387,11 @@ function stopCard(r,s,i,cre,enr,isNext,sp){
   return `<div class="stop ${cls}"><div class="top">
     <div class="n">${i+1}</div>
     <div class="t"><b>${esc(s.cliente)}</b>${s.codigo?` <span class="badge">${esc(s.codigo)}</span>`:''}
-      <div class="mut" style="font-size:14px">${s.docs.length} doc. · <b style="color:var(--ink)">${paqStop(s)} paquetes</b>${totStop(s)?` · <b style="color:var(--ink)">${fmtQ(totStop(s))}</b>`:''}${g.length?` · guías ${gs}/${g.length}`:''}${hasC(s)?'':' · <span class="over">sin coordenadas</span>'}</div>
+      <div class="mut" style="font-size:14px">${s.docs.length} doc. · <b style="color:var(--ink)">${paqStop(s)} paquetes</b>${totStop(s)?` · <b style="color:var(--ink)">peso ${fmtQ(totStop(s))}</b>`:''}${g.length?` · guías ${gs}/${g.length}`:''}${hasC(s)?'':' · <span class="over">sin coordenadas</span>'}</div>
     </div>
     <span class="badge ${statusCls(st)}">${esc(isNext?'Siguiente':st)}</span>
   </div>
-  <div class="scroll" style="margin-top:8px"><table><thead><tr><th>Documento</th><th>Guías</th><th class="r">Paq.</th><th class="r">Total</th>${cre?'<th></th>':''}</tr></thead><tbody>
+  <div class="scroll" style="margin-top:8px"><table><thead><tr><th>Documento</th><th>Guías</th><th class="r">Paq.</th><th class="r">Peso</th>${cre?'<th></th>':''}</tr></thead><tbody>
     ${s.docs.map((d,j)=>`<tr><td>${esc(d.doc)}</td><td style="white-space:normal">${splitG(d.guias).map(x=>r.scan[codeKey(x)]?`<b style="color:var(--ok)">${esc(x)}✓</b>`:esc(x)).join(' ')||'—'}</td><td class="r">${esc(d.paq)}</td><td class="r">${fmtQ(d.total)}</td>${cre?`<td class="r"><button class="link" data-act="del-doc" data-s="${s.id}" data-d="${j}" aria-label="Quitar documento">Quitar</button></td>`:''}</tr>`).join('')}
   </tbody></table></div>
   ${st!=='Pendiente'||s.llegada?`<div class="mut" style="font-size:14px;margin-top:6px">${s.llegada?'Llegó '+fmtT(s.llegada):''}${s.entregado?` · ${st==='Entregado'?'Entregado':'Registrado'} ${fmtT(s.entregado)} · entrega ${dur(s.entregado-r.enRuta)} h desde salida`:''}${s.llegada&&s.entregado?` · servicio <span class="${(s.entregado-s.llegada)>(S.svcMin||30)*60000?'over':''}">${dur(s.entregado-s.llegada)}</span>`:''}${s.motivo?' · Motivo: '+esc(s.motivo):''}</div>`:''}
@@ -407,12 +410,8 @@ function stopCard(r,s,i,cre,enr,isNext,sp){
 function addForm(){
   const cl=Object.values(S.clients||{});
   return `<h2>Agregar documentos</h2>
-  <div class="card row" style="background:var(--mint);color:#111">
-    <div class="sp" style="flex:1 1 240px"><b style="font-size:17px">Escanear guía u hoja con la cámara</b><br><span style="font-size:14px">Lee guía, código de cliente, No. Doc, destinatario y total, y los agrupa por cliente.</span></div>
-    <button class="btn" data-act="ocr" style="flex:0 0 auto">Abrir cámara</button>
-  </div>
-  <form class="card" id="addF" autocomplete="off">
-    <b>O escribir a mano</b>
+<form class="card" id="addF" autocomplete="off">
+    <b>Escribir a mano</b>
     <div class="grid" style="margin-top:8px">
       <label>Código cliente<input id="aCod" placeholder="G4762"></label>
       <label>Cliente / destinatario<input id="aCli" list="cliList" required></label>
@@ -420,7 +419,7 @@ function addForm(){
       <label>Documento<input id="aDoc" required inputmode="numeric"></label>
       <label>Guías<input id="aGuias" placeholder="GL81695-GL81646"></label>
       <label>Paquetes<input id="aPaq" type="number" min="1" inputmode="numeric" required></label>
-      <label>Total (Q)<input id="aTot" type="number" min="0" step="0.01" inputmode="decimal"></label>
+      <label>Peso total<input id="aTot" type="number" min="0" step="0.01" inputmode="decimal"></label>
     </div>
     <datalist id="cliList">${cl.map(c=>`<option value="${esc(c.name)}">${c.codigo?esc(c.codigo):''}</option>`).join('')}</datalist>
     <p class="err" id="aErr"></p>
@@ -634,7 +633,9 @@ function parseLabel(txt){
     const cand=(i0>=0?lines.slice(i0+1,i0+5):lines).find(l=>/^[A-ZÁÉÍÓÚÑ ]{5,40}$/.test(l)&&l.split(' ').filter(w=>w.length>1).length>=2&&!stop.test(l));
     if(cand)dest=cand}
   if(dest)dest=titleCase(dest.replace(/[^A-ZÁÉÍÓÚÑ .]/g,'').replace(/\s+/g,' '));
-  let total=null;const mt=[...T.matchAll(/(PESO\s?)?TOTAL\s?[:.;]?\s?Q?\s?([0-9OILSB][0-9OILSB.,]{0,10})/g)].filter(m=>!m[1]).map(m=>[m[0],m[2]])[0]; // "Peso Total" no es dinero
+  /* Peso total: se prefiere "Peso Total: 28"; si no aparece, cualquier "Total" */
+  const tots=[...T.matchAll(/(P[E3]S[O0]\s?)?T[O0]TAL\s?[:.;]?\s?Q?\s?([0-9OILSB][0-9OILSB.,]{0,10})/g)];
+  let total=null;const mt=(tots.find(m=>m[1])||tots[0]||null);if(mt)mt[1]=mt[2];
   if(mt){const v=parseFloat(mt[1].replace(/,/g,'').replace(/[OQD]/g,'0').replace(/[IL]/g,'1').replace(/S/g,'5').replace(/B/g,'8').replace(/[^0-9.]/g,''));if(!isNaN(v))total=v}
   const score=[guia,codigo,doc,dest,total].filter(v=>v!=null&&v!=='').length;
   return{guia,codigo,doc,dest,total,score}}
@@ -671,10 +672,11 @@ function camErr(e){
 
 if(inApp())$('#inAppWarn').hidden=false;
 
-async function ocrScanner(r,mode){
-  const add=mode==='add';let stream=null,alive=true,reading=false,found=null,lastMsg='',added=0;
-  const p=modal(`<h3>${add?'Escanear guías y hojas':'Verificar paquetes con la cámara'}</h3>
-    <p class="mut" style="margin:0;font-size:14px">${add?'Apunta a la guía o a la hoja de despacho. Se leen guía, código de cliente, No. Doc, destinatario y total.':'Apunta a la etiqueta de cada paquete: si la guía ya está en la ruta se marca como cargada; si no está, se leen sus datos para agregarla.'}</p>
+async function ocrScanner(r){
+  /* Un solo lector: guía, código de cliente, destinatario, No. Doc y peso total. Si la guía ya está en la ruta se marca como cargada; si no, se agrega. */
+  let stream=null,alive=true,reading=false,found=null,lastMsg='',added=0;
+  const p=modal(`<h3>Escanear con la cámara</h3>
+    <p class="mut" style="margin:0;font-size:14px">Apunta a la guía o a la hoja de despacho. Se leen guía, código de cliente, destinatario, No. Doc y peso total. Si la guía ya está en la ruta se marca como cargada; si es nueva, se agrega.</p>
     <div class="cam"><video id="oV" playsinline muted autoplay></video><div class="aim"></div><div class="ocrbar" id="oBar"></div></div>
     <div id="oSt" class="gps">Iniciando cámara…</div>
     <div class="row"><button class="btn" id="oCap">Leer ahora</button>
@@ -687,7 +689,7 @@ async function ocrScanner(r,mode){
         <label>Código cliente<input id="oCod" placeholder="G4762"></label>
         <label>No. Doc<input id="oDoc" inputmode="numeric" required></label>
         <label>Destinatario<input id="oDest" required></label>
-        <label>Total (Q)<input id="oTot" type="number" step="0.01" inputmode="decimal"></label>
+        <label>Peso total<input id="oTot" type="number" step="0.01" inputmode="decimal"></label>
         <label>Paquetes<input id="oPaq" type="number" min="1" value="1" inputmode="numeric"></label>
       </div>
       <p class="err" id="oErr"></p>
@@ -702,36 +704,30 @@ async function ocrScanner(r,mode){
   loadOcr().then(()=>{if(!reading&&!found)setSt(baseMsg,baseCls)}).catch(e=>setSt(esc(e.message),'over'));
   try{stream=await openCam();
     if(!alive){stream.getTracks().forEach(t=>t.stop());return}
-    V.srcObject=stream;await V.play().catch(()=>{});setBase(add?'Apunta a la guía o a la hoja… <span class="mut">(lectura automática)</span>':'Apunta a la etiqueta del paquete…')}
+    V.srcObject=stream;await V.play().catch(()=>{});setBase('Apunta a la guía o a la hoja… <span class="mut">(lectura automática)</span>')}
   catch(e){setBase(camErr(e)+'<br>Mientras tanto puedes usar <b>Tomar foto</b>: la foto se lee igual.','over');$('#oAuto').checked=false;$('.cam',dlg).style.display='none'}
 
   const fill=res=>{found=res;$('#oF').hidden=false;
     $('#oGuia').value=res.guia||'';$('#oCod').value=res.codigo||'';$('#oDoc').value=res.doc||'';
     const k=findClient(res.codigo,res.dest);$('#oDest').value=res.dest||k?.name||'';
     $('#oTot').value=res.total??'';$('#oPaq').value=1;$('#oErr').textContent='';
-    const faltan=[['guía',res.guia],['código',res.codigo],['No. Doc',res.doc],['destinatario',res.dest||k?.name],['total',res.total]].filter(x=>x[1]==null||x[1]==='').map(x=>x[0]);
-    const pre=!add&&res.guia?`<b>${esc(res.guia)}</b> no está en esta ruta. `:'';
+    const faltan=[['guía',res.guia],['código',res.codigo],['No. Doc',res.doc],['destinatario',res.dest||k?.name],['peso total',res.total]].filter(x=>x[1]==null||x[1]==='').map(x=>x[0]);
+    const pre=res.guia?`Guía nueva <b>${esc(res.guia)}</b>. `:'';
     setSt(pre+(faltan.length?`Leído. Falta: <b>${faltan.join(', ')}</b> — complétalo o lee de nuevo.`:'Datos completos. Revisa y pulsa <b>Agregar a la ruta</b>.'),faltan.length||pre?'':'okc');
     try{navigator.vibrate&&navigator.vibrate(120)}catch(e){}};
   const handle=(res,manual)=>{
-    if(!add){ // verificar carga
-      if(res.guia){const k=codeKey(res.guia),hit=guiasRoute(r).find(x=>x.k===k);
-        if(!hit){ // guía nueva: se ofrece agregarla con los datos leídos de la etiqueta
-          if(manual||res.score>=2)return fill(res);
-          if(lastMsg!==k)setSt(`${esc(res.guia)} no está en esta ruta. Sostén la cámara quieta para leer sus datos o pulsa <b>Leer ahora</b>.`);lastMsg=k;return}
-        if(!r.scan[k]){r.scan[k]=Date.now();save();logLine(`✓ <b>${esc(hit.g)}</b> · ${esc(hit.s.cliente)}`);try{navigator.vibrate&&navigator.vibrate(80)}catch(e){}}
-        const sp=scanProg(r);setSt(`✓ ${esc(hit.g)} · ${sp.n} de ${sp.t} guías cargadas`,'okc');lastMsg=k}
-      else if(manual)setSt('No se encontró una guía GL en la imagen. Acerca la cámara a la etiqueta.','over');
-      return}
+    if(res.guia&&guiasRoute(r).some(x=>x.k===codeKey(res.guia))){ // guía que ya está en la ruta: se marca como cargada
+      const k=codeKey(res.guia),hit=guiasRoute(r).find(x=>x.k===k);
+      if(!r.scan[k]){r.scan[k]=Date.now();save();logLine(`✓ Cargada <b>${esc(hit.g)}</b> · ${esc(hit.s.cliente)}`);try{navigator.vibrate&&navigator.vibrate(80)}catch(e){}}
+      const sp=scanProg(r);setSt(`✓ ${esc(hit.g)} cargada · ${sp.n} de ${sp.t} guías. Apunta a la siguiente…`,'okc');lastMsg=k;return}
     if(!manual&&(res.score<2||!(res.doc||res.guia)))return; // lectura automática: espera algo claro
-    if(!manual&&res.guia&&guiasRoute(r).some(x=>x.k===codeKey(res.guia))){const k=codeKey(res.guia);if(lastMsg!==k)setSt(`${esc(res.guia)} ya está en la ruta. Apunta a la siguiente guía.`);lastMsg=k;return}
     if(!manual&&!res.guia&&res.doc&&r.stops.some(s=>s.docs.some(d=>String(d.doc)===res.doc))){if(lastMsg!==res.doc)setSt(`Doc ${esc(res.doc)} ya está en la ruta.`);lastMsg=res.doc;return}
     fill(res)};
   const readFrom=async(src,w,h,manual,tryRot)=>{
     if(reading)return;reading=true;bar.style.width='0';
     try{
       const bc=await barcodeRead(src); // el código de barras de la etiqueta da la guía exacta (Chrome en Android)
-      if(bc&&!add&&guiasRoute(r).some(x=>x.k===codeKey(bc))){handle({guia:bc,score:1},manual);return} // ya está: solo se marca
+      if(bc&&guiasRoute(r).some(x=>x.k===codeKey(bc))){handle({guia:bc,score:1},manual);return} // ya está: solo se marca
       if(manual)setSt('Leyendo texto…');
       let best=await ocrRead(prepCanvas(src,w,h,0),manual);
       if(tryRot&&best.score<3)for(const rot of[90,270]){if(manual)setSt(`Probando la imagen girada ${rot}°…`);const r2=await ocrRead(prepCanvas(src,w,h,rot),manual);if(r2.score>best.score)best=r2;if(best.score>=3)break}
@@ -741,7 +737,7 @@ async function ocrScanner(r,mode){
     finally{reading=false;bar.style.width='0'}};
   const tick=async()=>{if(!alive)return;
     if($('#oAuto').checked&&!found&&!reading&&V.readyState>=2&&V.videoWidth)await readFrom(V,V.videoWidth,V.videoHeight,false,false);
-    if(alive)setTimeout(tick,add?500:250)};
+    if(alive)setTimeout(tick,500)};
   setTimeout(tick,800);
   $('#oCap').onclick=()=>{if(V.readyState>=2&&V.videoWidth){found=null;readFrom(V,V.videoWidth,V.videoHeight,true,true)}else setSt('La cámara en vivo no está lista. Usa “Tomar foto”.','over')};
   $('#oFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
@@ -756,9 +752,9 @@ async function ocrScanner(r,mode){
       const paq=Math.max(1,parseInt($('#oPaq').value,10)||1);
       const res=addDoc(r,{cliente:dest,codigo:cod,doc,guias:gl,paq,total:$('#oTot').value,scanned:true});
       save();added++;
-      logLine(`✓ ${gl?`<b>${esc(gl)}</b> · `:''}Doc ${esc(doc)} → <b>${esc(res.s.cliente)}</b>${res.s.codigo?' ('+esc(res.s.codigo)+')':''} · ${paqStop(res.s)} paq.${totStop(res.s)?' · '+fmtQ(totStop(res.s)):''}${res.existed&&!res.added?' <span class="mut">(ya estaba)</span>':''}`);
+      logLine(`✓ ${gl?`<b>${esc(gl)}</b> · `:''}Doc ${esc(doc)} → <b>${esc(res.s.cliente)}</b>${res.s.codigo?' ('+esc(res.s.codigo)+')':''} · ${paqStop(res.s)} paq.${totStop(res.s)?' · peso '+fmtQ(totStop(res.s)):''}${res.existed&&!res.added?' <span class="mut">(ya estaba)</span>':''}`);
       found=null;$('#oF').hidden=true;lastMsg=codeKey(gl)||doc;
-      setSt(`Agregado. Ruta: ${r.stops.length} clientes · ${paqRoute(r)} paquetes${totRoute(r)?' · '+fmtQ(totRoute(r)):''}. Apunta a la siguiente…`,'okc')};
+      setSt(`Agregado. Ruta: ${r.stops.length} clientes · ${paqRoute(r)} paquetes${totRoute(r)?' · peso '+fmtQ(totRoute(r)):''}. Apunta a la siguiente…`,'okc')};
   }
   await p;alive=false;tessLog=null;if(stream)stream.getTracks().forEach(t=>t.stop());
   if(added)toast(`${added} lectura(s) agregada(s) a la ruta`);
@@ -807,8 +803,7 @@ app.addEventListener('click',async e=>{
       if(c[4]&&c[5])co={lat:num(c[4]),lng:num(c[5])};else if(c[4])co=parseCoord(c[4]);
       addDoc(r,{guias:c[0],doc:c[1],cliente:c[2],paq,lat:co?.lat??undefined,lng:co?.lng??undefined,codigo:c[6],total:num(String(c[7]||'').replace(/[Q,\s]/g,''))});n++}
     save();toast(n?`${n} fila(s) agregada(s)`:'No se encontraron filas válidas',!n);viewRoute(r.id);break}
-  case 'scan-cam':ocrScanner(r,'verify');break;
-  case 'ocr':ocrScanner(r,'add');break;
+  case 'scan-cam':case 'ocr':ocrScanner(r);break;
   case 'scan-all':guiasRoute(r).forEach(x=>r.scan[x.k]=r.scan[x.k]||Date.now());save();viewRoute(r.id);break;
   case 'scan-clear':r.scan={};save();viewRoute(r.id);break;
   case 'start':{
@@ -851,7 +846,7 @@ function viewReport(){
     <div class="kpis">
       <div class="kpi"><div class="num">${rs.length}</div><small>rutas</small></div>
       <div class="kpi"><div class="num">${rs.reduce((a,r)=>a+paqRoute(r),0)}</div><small>paquetes</small></div>
-      <div class="kpi"><div class="num" style="font-size:clamp(22px,4vw,32px)">${fmtQ(totQ)}</div><small>valor total</small></div>
+      <div class="kpi"><div class="num" style="font-size:clamp(22px,4vw,32px)">${fmtQ(totQ)}</div><small>peso total</small></div>
       <div class="kpi"><div class="num">${rows.filter(x=>x.s.status==='Entregado').length}/${rows.length}</div><small>documentos entregados</small></div>
       <div class="kpi"><div class="num">${fmtKm(totKm)}</div><small>km recorridos</small></div>
       <div class="kpi"><div class="num">${dur(totT)}</div><small>horas en ruta</small></div>
@@ -863,11 +858,11 @@ function viewReport(){
     <label>Piloto<select id="fPi"><option value="">Todos</option>${pilotos.map(p=>`<option ${p===F.piloto?'selected':''}>${esc(p)}</option>`).join('')}</select></label>
   </div>
   <h2>Totales por ruta</h2>
-  <div class="scroll"><table><thead><tr><th>Fecha</th><th>Viaje</th><th>Placa</th><th>Piloto</th><th>Estado</th><th class="r">Clientes</th><th class="r">Paquetes</th><th class="r">Total</th><th class="r">KM salida</th><th class="r">KM entrada</th><th class="r">Km</th><th>En ruta</th><th>Finalizado</th><th class="r">Tiempo</th></tr></thead><tbody>
+  <div class="scroll"><table><thead><tr><th>Fecha</th><th>Viaje</th><th>Placa</th><th>Piloto</th><th>Estado</th><th class="r">Clientes</th><th class="r">Paquetes</th><th class="r">Peso</th><th class="r">KM salida</th><th class="r">KM entrada</th><th class="r">Km</th><th>En ruta</th><th>Finalizado</th><th class="r">Tiempo</th></tr></thead><tbody>
   ${rs.map(r=>`<tr><td>${fmtDate(r.fecha)}</td><td><a href="#ruta-${esc(r.id)}">${esc(r.id)}</a></td><td>${esc(r.placa)}</td><td>${esc(r.piloto)}</td><td>${esc(r.status)}</td><td class="r">${r.stops.length}</td><td class="r">${paqRoute(r)}</td><td class="r">${fmtQ(totRoute(r))}</td><td class="r">${fmtKm(r.kmSalida)}</td><td class="r">${fmtKm(r.kmEntrada)}</td><td class="r">${fmtKm(kmRec(r))}</td><td>${fmtT(r.enRuta)}</td><td>${fmtT(r.finalizado)}</td><td class="r">${dur(tRuta(r))}</td></tr>`).join('')}
   </tbody><tfoot><tr><td colspan="6">Total</td><td class="r">${rs.reduce((a,r)=>a+paqRoute(r),0)}</td><td class="r">${fmtQ(totQ)}</td><td></td><td></td><td class="r">${fmtKm(totKm)}</td><td></td><td></td><td class="r">${dur(totT)}</td></tr></tfoot></table></div>
   <h2>Totales por cliente</h2>
-  <table class="stack"><thead><tr><th>Cliente</th><th>Código</th><th class="r">Documentos</th><th class="r">Paquetes</th><th class="r">Entregados</th><th class="r">Total</th></tr></thead><tbody>
+  <table class="stack"><thead><tr><th>Cliente</th><th>Código</th><th class="r">Documentos</th><th class="r">Paquetes</th><th class="r">Entregados</th><th class="r">Peso</th></tr></thead><tbody>
   ${Object.values(byC).sort((a,b)=>b.paq-a.paq).map(o=>`<tr><td>${esc(o.c)}</td><td>${esc(o.cod)}</td><td class="r">${o.docs}</td><td class="r">${o.paq}</td><td class="r">${o.ent}</td><td class="r">${fmtQ(o.tot)}</td></tr>`).join('')}
   </tbody></table>
   <div class="row"><h2 class="sp">Detalle por documento</h2><button class="btn" data-rep="xls">Descargar Excel</button></div>
@@ -878,7 +873,7 @@ function viewReport(){
   [['#fD','desde'],['#fH','hasta'],['#fP','placa'],['#fPi','piloto']].forEach(([i,k])=>$(i).onchange=e=>{F[k]=e.target.value;viewReport()});
   app.querySelector('[data-rep]').onclick=()=>exportXls(rows);
 }
-const HEAD=['Fecha','Viaje','Documentos','Cliente','Paquetes','Guías','Estado','En Ruta','Llegada','Entregado','Finalizado','Tiempo de entrega','Tiempo en Ruta','Placa','Tipo Vehiculo','Piloto','KLM Salida','KLM entrada','Total Recorrido','Latitud entrega','Longitud entrega','Tiempo de servicio','Tiempo servicio permitido','Recibe','Observaciones','Código cliente','Total (Q)'];
+const HEAD=['Fecha','Viaje','Documentos','Cliente','Paquetes','Guías','Estado','En Ruta','Llegada','Entregado','Finalizado','Tiempo de entrega','Tiempo en Ruta','Placa','Tipo Vehiculo','Piloto','KLM Salida','KLM entrada','Total Recorrido','Latitud entrega','Longitud entrega','Tiempo de servicio','Tiempo servicio permitido','Recibe','Observaciones','Código cliente','Peso total'];
 function rowVals({r,s,d}){return[fmtDate(r.fecha),r.id,d.doc,s.cliente,d.paq,d.guias,s.status,fmtT(r.enRuta),fmtT(s.llegada),fmtT(s.status==='Entregado'?s.entregado:null),fmtT(r.finalizado),s.status==='Entregado'?dur(s.entregado-r.enRuta):'—',dur(r.finalizado?tRuta(r):null),r.placa,r.tipo,r.piloto,r.kmSalida??'',r.kmEntrada??'',kmRec(r)??'',s.coord?.lat??'',s.coord?.lng??'',s.llegada&&s.entregado?dur(s.entregado-s.llegada):'—',dur((S.svcMin||30)*60000),s.recibe||'',[s.motivo,s.obs].filter(Boolean).join(' · '),s.codigo||'',d.total??'']}
 function exportXls(rows){
   const t=`<table border="1"><tr>${HEAD.map(h=>`<th style="background:#b8f5d0">${esc(h)}</th>`).join('')}</tr>${rows.map(x=>`<tr>${rowVals(x).map(v=>`<td style="mso-number-format:'\\@'">${esc(v)}</td>`).join('')}</tr>`).join('')}</table>`;
