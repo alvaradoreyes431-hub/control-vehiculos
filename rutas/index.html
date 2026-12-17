@@ -619,7 +619,9 @@ function parseLabel(txt){
     ...all(/(?:^|[^A-Z0-9])G\s?([0-9OISB]{3,5})(?![0-9A-Z])/gm,m=>{const d=dig(m[1]);return d.length>=3&&/\d/.test(m[1][0])?'G'+d:null}),
     // la G a veces se lee como 6: "Desc Envio: 64762," o "64762/PANEL"
     ...all(/ENV[I1]O\s?[:.]?\s?[G6C]\s?([0-9]{3,5})/g,m=>'G'+m[1]),
-    ...all(/(?:^|[^0-9])[G6]\s?([0-9]{4})\s?\//gm,m=>'G'+m[1])]);
+    ...all(/(?:^|[^0-9])[G6]\s?([0-9]{4})\s?\//gm,m=>'G'+m[1]),
+    // en la etiqueta el código va justo antes de "No. Doc": "G17400, No. Doc. 1527281" (a veces se pierde la G)
+    ...all(/(?:^|[^0-9A-Z])[G6C]?\s?([0-9]{4,5})\s?[,.]?\s*N[O0][.,]?\s?D[O0][CEG]/gm,m=>'G'+m[1])]);
   /* No. Doc: se prefiere el que más se repite y que tenga 7 dígitos */
   const pick=arr=>{const c={};arr.forEach(v=>c[v]=(c[v]||0)+1+(v.length===7?.5:0));return Object.keys(c).sort((a,b)=>c[b]-c[a])[0]||null};
   let doc=pick(all(/D[O0][CEG](?:UMENTO)?\s?[.:,]?\s?([0-9OILSBZ]{6,8})(?![0-9])/g,m=>{const d=dig(m[1]);return d.length>=6?d:null}));
@@ -632,7 +634,7 @@ function parseLabel(txt){
     const cand=(i0>=0?lines.slice(i0+1,i0+5):lines).find(l=>/^[A-ZÁÉÍÓÚÑ ]{5,40}$/.test(l)&&l.split(' ').filter(w=>w.length>1).length>=2&&!stop.test(l));
     if(cand)dest=cand}
   if(dest)dest=titleCase(dest.replace(/[^A-ZÁÉÍÓÚÑ .]/g,'').replace(/\s+/g,' '));
-  let total=null;const mt=T.match(/TOTAL\s?[:.;]?\s?Q?\s?([0-9OILSB][0-9OILSB.,]{0,10})/);
+  let total=null;const mt=[...T.matchAll(/(PESO\s?)?TOTAL\s?[:.;]?\s?Q?\s?([0-9OILSB][0-9OILSB.,]{0,10})/g)].filter(m=>!m[1]).map(m=>[m[0],m[2]])[0]; // "Peso Total" no es dinero
   if(mt){const v=parseFloat(mt[1].replace(/,/g,'').replace(/[OQD]/g,'0').replace(/[IL]/g,'1').replace(/S/g,'5').replace(/B/g,'8').replace(/[^0-9.]/g,''));if(!isNaN(v))total=v}
   const score=[guia,codigo,doc,dest,total].filter(v=>v!=null&&v!=='').length;
   return{guia,codigo,doc,dest,total,score}}
@@ -672,13 +674,13 @@ if(inApp())$('#inAppWarn').hidden=false;
 async function ocrScanner(r,mode){
   const add=mode==='add';let stream=null,alive=true,reading=false,found=null,lastMsg='',added=0;
   const p=modal(`<h3>${add?'Escanear guías y hojas':'Verificar paquetes con la cámara'}</h3>
-    <p class="mut" style="margin:0;font-size:14px">${add?'Apunta a la guía o a la hoja de despacho. Se leen guía, código de cliente, No. Doc, destinatario y total.':'Apunta a la etiqueta de cada paquete: se marca la guía como cargada.'}</p>
+    <p class="mut" style="margin:0;font-size:14px">${add?'Apunta a la guía o a la hoja de despacho. Se leen guía, código de cliente, No. Doc, destinatario y total.':'Apunta a la etiqueta de cada paquete: si la guía ya está en la ruta se marca como cargada; si no está, se leen sus datos para agregarla.'}</p>
     <div class="cam"><video id="oV" playsinline muted autoplay></video><div class="aim"></div><div class="ocrbar" id="oBar"></div></div>
     <div id="oSt" class="gps">Iniciando cámara…</div>
     <div class="row"><button class="btn" id="oCap">Leer ahora</button>
       <label class="btn mint">Tomar foto<input id="oFile" type="file" accept="image/*" capture="environment" hidden></label>
       <label class="row" style="color:var(--ink);font-size:14px;gap:6px;font-weight:500"><input type="checkbox" id="oAuto" checked style="width:22px;min-height:22px"> Lectura automática</label></div>
-    ${add?`<form id="oF" class="card" hidden style="margin:0">
+    <form id="oF" class="card" hidden style="margin:0">
       <b>Revisa los datos leídos</b>
       <div class="grid" style="margin-top:8px">
         <label>Guía<input id="oGuia" placeholder="GL81695"></label>
@@ -690,7 +692,7 @@ async function ocrScanner(r,mode){
       </div>
       <p class="err" id="oErr"></p>
       <div class="actions"><button type="button" class="btn ghost" id="oSkip">Descartar</button><button class="btn mint">Agregar a la ruta</button></div>
-    </form>`:''}
+    </form>
     <div id="oLog" style="font-size:14px;display:grid;gap:4px"></div>
     <div class="actions"><button class="btn" data-close="">Terminar</button></div>`);
   const V=$('#oV'),st=$('#oSt'),bar=$('#oBar'),setSt=(t,cls)=>{st.innerHTML=t;st.className='gps'+(cls?' '+cls:'')};
@@ -708,12 +710,15 @@ async function ocrScanner(r,mode){
     const k=findClient(res.codigo,res.dest);$('#oDest').value=res.dest||k?.name||'';
     $('#oTot').value=res.total??'';$('#oPaq').value=1;$('#oErr').textContent='';
     const faltan=[['guía',res.guia],['código',res.codigo],['No. Doc',res.doc],['destinatario',res.dest||k?.name],['total',res.total]].filter(x=>x[1]==null||x[1]==='').map(x=>x[0]);
-    setSt(faltan.length?`Leído. Falta: <b>${faltan.join(', ')}</b> — complétalo o lee de nuevo.`:'Datos completos. Revisa y pulsa <b>Agregar a la ruta</b>.',faltan.length?'':'okc');
+    const pre=!add&&res.guia?`<b>${esc(res.guia)}</b> no está en esta ruta. `:'';
+    setSt(pre+(faltan.length?`Leído. Falta: <b>${faltan.join(', ')}</b> — complétalo o lee de nuevo.`:'Datos completos. Revisa y pulsa <b>Agregar a la ruta</b>.'),faltan.length||pre?'':'okc');
     try{navigator.vibrate&&navigator.vibrate(120)}catch(e){}};
   const handle=(res,manual)=>{
     if(!add){ // verificar carga
       if(res.guia){const k=codeKey(res.guia),hit=guiasRoute(r).find(x=>x.k===k);
-        if(!hit){if(lastMsg!==k)setSt(`${esc(res.guia)} no pertenece a esta ruta`,'over');lastMsg=k;return}
+        if(!hit){ // guía nueva: se ofrece agregarla con los datos leídos de la etiqueta
+          if(manual||res.score>=2)return fill(res);
+          if(lastMsg!==k)setSt(`${esc(res.guia)} no está en esta ruta. Sostén la cámara quieta para leer sus datos o pulsa <b>Leer ahora</b>.`);lastMsg=k;return}
         if(!r.scan[k]){r.scan[k]=Date.now();save();logLine(`✓ <b>${esc(hit.g)}</b> · ${esc(hit.s.cliente)}`);try{navigator.vibrate&&navigator.vibrate(80)}catch(e){}}
         const sp=scanProg(r);setSt(`✓ ${esc(hit.g)} · ${sp.n} de ${sp.t} guías cargadas`,'okc');lastMsg=k}
       else if(manual)setSt('No se encontró una guía GL en la imagen. Acerca la cámara a la etiqueta.','over');
@@ -726,7 +731,7 @@ async function ocrScanner(r,mode){
     if(reading)return;reading=true;bar.style.width='0';
     try{
       const bc=await barcodeRead(src); // el código de barras de la etiqueta da la guía exacta (Chrome en Android)
-      if(bc&&!add){handle({guia:bc,score:1},manual);return}
+      if(bc&&!add&&guiasRoute(r).some(x=>x.k===codeKey(bc))){handle({guia:bc,score:1},manual);return} // ya está: solo se marca
       if(manual)setSt('Leyendo texto…');
       let best=await ocrRead(prepCanvas(src,w,h,0),manual);
       if(tryRot&&best.score<3)for(const rot of[90,270]){if(manual)setSt(`Probando la imagen girada ${rot}°…`);const r2=await ocrRead(prepCanvas(src,w,h,rot),manual);if(r2.score>best.score)best=r2;if(best.score>=3)break}
@@ -742,7 +747,7 @@ async function ocrScanner(r,mode){
   $('#oFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
     const url=URL.createObjectURL(f);try{const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url});found=null;setSt('Leyendo foto…');await readFrom(img,img.naturalWidth,img.naturalHeight,true,true)}
     catch(x){setSt('No se pudo abrir la foto','over')}finally{URL.revokeObjectURL(url)}};
-  if(add){
+  {
     $('#oSkip').onclick=()=>{found=null;$('#oF').hidden=true;lastMsg='';setSt('Apunta a la siguiente guía u hoja…')};
     $('#oF').onsubmit=e=>{e.preventDefault();
       const doc=$('#oDoc').value.replace(/\D/g,''),dest=$('#oDest').value.trim(),cod=$('#oCod').value.trim(),gl=$('#oGuia').value.trim().toUpperCase();
@@ -756,7 +761,7 @@ async function ocrScanner(r,mode){
       setSt(`Agregado. Ruta: ${r.stops.length} clientes · ${paqRoute(r)} paquetes${totRoute(r)?' · '+fmtQ(totRoute(r)):''}. Apunta a la siguiente…`,'okc')};
   }
   await p;alive=false;tessLog=null;if(stream)stream.getTracks().forEach(t=>t.stop());
-  if(add&&added)toast(`${added} lectura(s) agregada(s) a la ruta`);
+  if(added)toast(`${added} lectura(s) agregada(s) a la ruta`);
   viewRoute(r.id);
 }
 
