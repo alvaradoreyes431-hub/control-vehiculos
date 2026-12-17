@@ -260,8 +260,29 @@ async function askKm(title,label,min,hint){
   const go=()=>{const v=num(i.value);if(v==null||v<0){$('#kmErr').textContent='Ingresa el kilometraje';return}if(min!=null&&v<min){$('#kmErr').textContent=`Debe ser mayor o igual a ${min}`;return}val=v;done('ok')};
   $('#kmOk').onclick=go;i.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go()}};
   return(await p)==='ok'?val:null}
-function getPos(){return new Promise((res,rej)=>{if(!navigator.geolocation)return rej(new Error('Este dispositivo no tiene GPS disponible'));
-  navigator.geolocation.getCurrentPosition(p=>res({lat:p.coords.latitude,lng:p.coords.longitude,acc:Math.round(p.coords.accuracy)}),e=>rej(new Error(e.code===1?'Permiso de ubicación denegado':'No se pudo obtener la ubicación')),{enableHighAccuracy:true,timeout:20000,maximumAge:0})})}
+/* Ubicación: primero GPS de alta precisión; si tarda, la ubicación de red (wifi/antenas). Se aceptan lecturas de hasta 1 min. */
+const GPS_DENIED='Permiso de ubicación bloqueado. En Chrome toca el candado junto a la dirección → Permisos → Ubicación → Permitir, y recarga. Revisa también que la ubicación del teléfono esté encendida.';
+const posOf=p=>({lat:p.coords.latitude,lng:p.coords.longitude,acc:Math.round(p.coords.accuracy),t:p.timestamp||Date.now()});
+let lastPos=null; // última ubicación conocida (se actualiza mientras la app está abierta y hay una ruta en curso)
+function getPos1(high,timeout,maxAge){return new Promise((res,rej)=>navigator.geolocation.getCurrentPosition(p=>res(posOf(p)),e=>rej(e),{enableHighAccuracy:high,timeout,maximumAge:maxAge}))}
+async function getPos(){
+  if(!navigator.geolocation)throw new Error('Este navegador no da la ubicación. Abre la app en Chrome.');
+  if(!window.isSecureContext)throw new Error('La ubicación necesita la dirección https de la app.');
+  try{lastPos=await getPos1(true,15000,60000);return lastPos}
+  catch(e){if(e&&e.code===1)throw new Error(GPS_DENIED);
+    try{lastPos=await getPos1(false,15000,120000);return lastPos}
+    catch(e2){if(e2&&e2.code===1)throw new Error(GPS_DENIED);
+      throw new Error('No se pudo obtener la ubicación. Revisa que la ubicación del teléfono esté encendida.')}}}
+/* Seguimiento en segundo plano mientras hay una ruta en curso: así la entrega ya tiene la coordenada lista */
+let gpsWatch=null;
+function trackGps(on){
+  if(!navigator.geolocation||!window.isSecureContext)return;
+  if(on&&gpsWatch==null)gpsWatch=navigator.geolocation.watchPosition(p=>{const n=posOf(p);if(!lastPos||Date.now()-lastPos.t>30000||n.acc<=lastPos.acc)lastPos=n},()=>{},{enableHighAccuracy:true,maximumAge:30000,timeout:60000});
+  if(!on&&gpsWatch!=null){navigator.geolocation.clearWatch(gpsWatch);gpsWatch=null}}
+const freshPos=(ms=120000)=>lastPos&&Date.now()-lastPos.t<ms?lastPos:null;
+/* Solo el teléfono del piloto (el que inicia la ruta o registra entregas) sigue la ubicación; la oficina no */
+const setDriver=on=>{try{on?localStorage.setItem('rutasPiloto','1'):localStorage.removeItem('rutasPiloto')}catch(e){}};
+const isDriver=()=>{try{return localStorage.getItem('rutasPiloto')==='1'}catch(e){return false}};
 
 /* ============ router ============ */
 let map=null;
@@ -269,6 +290,7 @@ function go(){
   const h=location.hash.slice(1)||'rutas';
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',h===a.dataset.v||(h.startsWith('ruta-')&&a.dataset.v==='rutas')));
   if(map){map.remove();map=null}
+  trackGps(isDriver()&&S.routes.some(x=>x.status==='En ruta'));
   if(h.startsWith('ruta-'))viewRoute(h.slice(5));
   else if(h==='reporte')viewReport();
   else if(h==='ajustes')viewSettings();
@@ -521,24 +543,36 @@ async function deliver(r,s){
     <canvas class="sig" id="dSig"></canvas>
     <div class="lbl">Coordenada de entrega <button type="button" class="link" id="dGpsB">Capturar de nuevo</button></div>
     <div class="gps" id="dGps">Obteniendo ubicación GPS…</div>
-    <label>Si el GPS falla, escribe la coordenada<input id="dCoordM" placeholder="14.5627, -91.6849"></label>
-    <label>Observaciones<textarea id="dObs" rows="2"></textarea></label>
+    <details id="dManD"><summary class="mut" style="font-weight:500;font-size:14px">Escribir la coordenada a mano (solo si el GPS no funciona)</summary>
+      <input id="dCoordM" placeholder="14.5627, -91.6849"></details>
+    <label>Observaciones (opcional)<textarea id="dObs" rows="2"></textarea></label>
     <p class="err" id="dErr"></p>
     <div class="actions"><button class="btn ghost" data-close="">Cancelar</button><button class="btn mint" id="dOk">Confirmar entrega</button></div>`);
   const sig=sigPad($('#dSig'));$('#dClr').onclick=sig.clear;
   const th=()=>{$('#dTh').innerHTML=fotos.map((f,i)=>`<div><img src="${f}" alt="Foto ${i+1}"><button type="button" data-i="${i}" aria-label="Quitar foto">×</button></div>`).join('');
     $('#dTh').querySelectorAll('button').forEach(b=>b.onclick=()=>{fotos.splice(+b.dataset.i,1);th()})};
   $('#dFoto').onchange=async e=>{for(const f of e.target.files){try{fotos.push(await compress(f,`${r.id} · ${s.cliente}`))}catch(x){toast(x.message,1)}}e.target.value='';th()};
-  const gps=async()=>{const g=$('#dGps');g.textContent='Obteniendo ubicación GPS…';try{coord=await getPos();
-    const dm=hasC(s)?Math.round(hav(s,coord)*1000):null;
-    g.innerHTML=`<b>${coordTxt(coord)}</b> · precisión ±${coord.acc} m${dm!=null?` · <span class="${dm>300?'over':''}">a ${dm.toLocaleString('es')} m del punto del cliente</span>`:''}`}
-    catch(e){coord=null;g.innerHTML=`<span class="over">${esc(e.message)}</span>. Puedes escribir la coordenada abajo.`}};
-  $('#dGpsB').onclick=gps;gps();
+  /* La coordenada se toma sola: se usa la última ubicación conocida y se sigue buscando una mejor
+     (también al volver de la cámara, que deja la página en segundo plano). */
+  let open=true,busy=false,denied=false;
+  const show=()=>{const g=$('#dGps');if(!g||!coord)return;const dm=hasC(s)?Math.round(hav(s,coord)*1000):null;
+    g.className='gps okc';g.innerHTML=`✓ Ubicación capturada: <b>${coordTxt(coord)}</b> · ±${coord.acc} m${dm!=null?` · <span class="${dm>300?'over':''}">a ${dm.toLocaleString('es')} m del cliente</span>`:''}`};
+  const gps=async force=>{if(!open||busy)return;const g=$('#dGps');
+    const f=freshPos();if(f&&!force&&(!coord||f.acc<=coord.acc)){coord=f;show()}
+    busy=true;if(!coord){g.className='gps';g.textContent='Obteniendo ubicación GPS…'}
+    try{const c=await getPos();if(open&&(!coord||force||c.acc<=coord.acc||Date.now()-coord.t>60000)){coord=c;show()}}
+    catch(e){denied=e.message===GPS_DENIED;if(open&&!coord){g.className='gps';g.innerHTML=`<span class="over">${esc(e.message)}</span>`;if(denied)$('#dManD').open=true}}
+    finally{busy=false}};
+  setDriver(true);trackGps(true);const onVis=()=>{if(document.visibilityState==='visible')gps()};document.addEventListener('visibilitychange',onVis);
+  const retry=setInterval(()=>{if(!coord&&!denied)gps()},8000);
+  p.finally(()=>{open=false;clearInterval(retry);document.removeEventListener('visibilitychange',onVis);trackGps(S.routes.some(x=>x.status==='En ruta'))});
+  $('#dGpsB').onclick=()=>gps(true);gps();
   $('#dOk').onclick=async()=>{const err=$('#dErr');
+    if(!coord&&!denied){err.textContent='';$('#dOk').disabled=true;$('#dOk').textContent='Obteniendo ubicación…';await gps();$('#dOk').disabled=false;$('#dOk').textContent='Confirmar entrega'}
     const man=$('#dCoordM').value.trim();const c=coord||(man?parseCoord(man):null);
     if(!fotos.length){err.textContent='Agrega al menos una foto';return}
     if(!sig.has()){err.textContent='Falta la firma de quien recibe';return}
-    if(!c){err.textContent=man?'La coordenada escrita no es válida':'Falta la coordenada de entrega';return}
+    if(!c){err.textContent=man?'La coordenada escrita no es válida':'No se pudo obtener la ubicación. Revisa que esté encendida y pulsa “Capturar de nuevo”, o escríbela a mano.';$('#dManD').open=true;return}
     $('#dOk').disabled=true;err.textContent='';
     try{const keys=[];for(let i=0;i<fotos.length;i++){const k=`${r.id}/${s.id}/f${i}`;await evPut(k,fotos[i]);keys.push(k)}
       const sk=`${r.id}/${s.id}/sig`;await evPut(sk,sig.data());
@@ -814,8 +848,8 @@ app.addEventListener('click',async e=>{
     const last=S.routes.filter(x=>x.placa===r.placa&&x.kmEntrada!=null).sort((a,b)=>b.finalizado-a.finalizado)[0];
     const km=await askKm(`Iniciar ruta ${r.id}`,`KM salida · ${r.placa}`,null,last?`Último KM de entrada registrado para ${r.placa}: ${fmtKm(last.kmEntrada)}`:'');
     if(km==null)break;
-    r.kmSalida=km;r.enRuta=Date.now();r.status='En ruta';delete r.demo;save();toast('Ruta iniciada');viewRoute(r.id);break}
-  case 'arrive':s.llegada=Date.now();save();toast('Llegada registrada');viewRoute(r.id);break;
+    r.kmSalida=km;r.enRuta=Date.now();r.status='En ruta';delete r.demo;save();setDriver(true);toast('Ruta iniciada');viewRoute(r.id);break}
+  case 'arrive':s.llegada=Date.now();save();setDriver(true);toast('Llegada registrada');viewRoute(r.id);break;
   case 'deliver':deliver(r,s);break;
   case 'fail':fail(r,s);break;
   case 'evid':evidence(r,s);break;
