@@ -1095,6 +1095,9 @@ function viewSettings(){
       <label>Clave<input id="syK" type="password" value="${esc(SY.k)}" autocomplete="off"></label>
     </form>
     <div class="row" style="margin-top:10px"><button class="btn" id="syS">Guardar y probar</button>${connected()?'<button class="btn ghost" id="syN">Sincronizar ahora</button><button class="btn danger" id="syX">Desconectar</button>':''}</div>
+    ${connected()?`<div class="card" style="margin:12px 0 0;background:var(--soft,#f4f4f4)"><b>Conectar los teléfonos de los pilotos</b>
+      <p class="mut" style="font-size:14px;margin:6px 0 10px">Copia este enlace y mándalo por WhatsApp a cada piloto. Al abrirlo en Chrome, su teléfono queda conectado a la hoja. Lleva la clave: compártelo solo con tu equipo.</p>
+      <button class="btn mint" id="syL">Copiar enlace de conexión</button><textarea id="syLT" rows="3" hidden readonly style="margin-top:8px"></textarea></div>`:''}
     <p id="syM" class="mut" style="margin-bottom:0">${connected()?esc(syncTxt()):'Sin conexión configurada: los datos quedan solo en este equipo.'}</p>
   </div>
   <h2>Respaldo</h2>
@@ -1117,19 +1120,11 @@ function viewSettings(){
   $('#bkE').onclick=async()=>{const ev={};for(const r of S.routes)for(const s of r.stops)for(const k of[...(s.fotos||[]),s.firma].filter(Boolean)){try{ev[k]=await evGet(k)}catch(e){}}
     download(`respaldo-rutas-${todayStr()}.json`,JSON.stringify({tipo:'rutasEntrega',v:1,routes:S.routes,vehicles:S.vehicles,config:{base:S.base,ret:S.ret,svcMin:S.svcMin,speed:S.speed,clients:S.clients},ev}),'application/json')};
   $('#bkI').onclick=()=>$('#importFile').click();
-  $('#syS').onclick=async()=>{const m=$('#syM'),url=$('#syU').value.trim(),k=$('#syK').value;
-    if(!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(url)){m.textContent='La URL debe ser la de la aplicación web de Apps Script (https://script.google.com/…/exec).';return}
-    if(!k){m.textContent='Escribe la clave';return}
-    m.textContent='Probando conexión…';
-    try{const j=await api({a:'ping'},{url,k});
-      const first=!connected();
-      SY.url=url;SY.k=k;try{localStorage.setItem(SKEY,JSON.stringify(SY))}catch(e){}
-      if(first){ // la ruta de ejemplo no se sube; lo que ya existía en este equipo sí
-        S.routes=S.routes.filter(r=>!(r.demo&&r.status==='Creada'));
-        S.routes.forEach(r=>{r.upd=r.upd||Date.now();r.dirty=true;snap[r.id]=routeJson(r)});S.since=0;
-        S.cfgUpd=1;S.cfgDirty=true;save(true)} /* cfgUpd=1: si la hoja ya tiene vehículos/clientes, ganan los de la hoja */
-      m.textContent=`Conectado a la hoja “${j.hoja}”. Sincronizando…`;await sync();viewSettings()}
-    catch(e){m.textContent='No se pudo conectar: '+e.message}};
+  $('#syS').onclick=async()=>{const m=$('#syM');m.textContent='Probando conexión…';
+    try{const j=await connectTo($('#syU').value.trim(),$('#syK').value);m.textContent=`Conectado a la hoja “${j.hoja}”. Sincronizando…`;await sync();viewSettings()}
+    catch(e){m.textContent=e.message}};
+  $('#syL')&&($('#syL').onclick=async()=>{const l=joinLink();
+    try{await navigator.clipboard.writeText(l);toast('Enlace copiado: mándalo por WhatsApp solo a tu equipo')}catch(e){$('#syLT').hidden=false;$('#syLT').value=l;$('#syLT').select()}});
   $('#syN')&&($('#syN').onclick=async()=>{await sync();viewSettings()});
   $('#syX')&&($('#syX').onclick=async()=>{if(await ask('Desconectar','Este equipo dejará de sincronizar. Los datos de la hoja de Google no se borran.','Desconectar',1)){SY.url='';SY.k='';try{localStorage.removeItem(SKEY)}catch(e){}updSyncBadge();viewSettings()}});
   $('#bkX').onclick=async()=>{if(await ask('Borrar todos los datos','Se eliminarán todas las rutas, vehículos y evidencias de este dispositivo. No se puede deshacer.','Borrar todo',1)){
@@ -1141,6 +1136,25 @@ const SKEY='rutasEntrega.sync';
 const SY={url:'',k:''};
 try{Object.assign(SY,JSON.parse(localStorage.getItem(SKEY))||{})}catch(e){}
 const connected=()=>!!(SY.url&&SY.k);
+/* Conecta este equipo a la hoja. La primera vez, lo que ya existía en el equipo se sube (menos la ruta de ejemplo). */
+async function connectTo(url,k){
+  if(!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(url))throw new Error('La URL debe ser la de la aplicación web de Apps Script (https://script.google.com/…/exec).');
+  if(!k)throw new Error('Escribe la clave');
+  let j;try{j=await api({a:'ping'},{url,k})}catch(e){throw new Error('No se pudo conectar: '+e.message)}
+  const first=!connected()||SY.url!==url;
+  SY.url=url;SY.k=k;try{localStorage.setItem(SKEY,JSON.stringify(SY))}catch(e){}
+  if(first){S.routes=S.routes.filter(r=>!(r.demo&&r.status==='Creada'));
+    S.routes.forEach(r=>{r.upd=r.upd||Date.now();r.dirty=true;snap[r.id]=routeJson(r)});S.since=0;
+    S.cfgUpd=1;S.cfgDirty=true;save(true)} /* cfgUpd=1: si la hoja ya tiene vehículos/clientes, ganan los de la hoja */
+  return j}
+/* Enlace para pilotos: la URL y la clave van después de "#", que el navegador no envía a ningún servidor */
+const joinLink=()=>location.origin+location.pathname+'#conectar='+btoa(unescape(encodeURIComponent(JSON.stringify({u:SY.url,k:SY.k})))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+function joinFromHash(){
+  const m=location.hash.match(/^#conectar=([\w-]+)/);if(!m)return;
+  history.replaceState(null,'',location.pathname+'#rutas'); // la clave no queda en la barra ni en el historial
+  let d;try{d=JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g,'+').replace(/_/g,'/')))))}catch(e){toast('El enlace de conexión está incompleto. Pide que te lo manden de nuevo.',1);return}
+  toast('Conectando con la hoja de Google…');
+  connectTo(d.u,d.k).then(async j=>{await sync();toast(`✓ Conectado a la hoja “${j.hoja}”`);go()}).catch(e=>toast(e.message,1))}
 let syncSt='local',syncErr='',syncAt=0,busy=false,again=false,pushT=null,needRender=false;
 async function api(body,cfg=SY){
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),body.data?90000:30000);
@@ -1231,7 +1245,7 @@ addEventListener('afterprint',()=>$('#print').innerHTML='');
 if(connected())S.routes=S.routes.filter(r=>!(r.demo&&r.status==='Creada'&&!r.upd));
 S.routes.forEach(r=>snap[r.id]=routeJson(r));snapCfg=JSON.stringify(cfgObj());
 if(!(S.cliV>=CLI_V)){loadClients([['Id','Cliente','Departamento','Municipio'],...DEF_CLI]);S.cliV=CLI_V}
-save(true);go();sync();
+save(true);joinFromHash();go();sync();
 }
 </script>
 </body>
