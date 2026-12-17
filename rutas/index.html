@@ -118,7 +118,7 @@ details summary{cursor:pointer;font-weight:600;padding:8px 0}
   </nav>
   <button id="syncB" class="sync" type="button" title="Sincronizar ahora"><i></i><span>Solo este equipo</span></button>
 </div></header>
-<div id="inAppWarn" hidden style="background:#ffe08a;color:#3d2a00;padding:10px 16px;font-weight:500;text-align:center">Estás dentro de WhatsApp u otra app: aquí no funcionan la cámara ni el GPS. Toca el menú ⋮ y elige <b>“Abrir en Chrome”</b>.</div>
+<div id="inAppWarn" hidden style="background:#ffe08a;color:#3d2a00;padding:10px 16px;font-weight:500;text-align:center">Abriste la app desde WhatsApp u otra app: aquí pueden fallar la ubicación y la cámara. Toca el menú ⋮ y elige <b>“Abrir en Chrome”</b>.</div>
 <main id="app"><p class="mut">Cargando…</p></main>
 <dialog id="dlg"></dialog>
 <div id="toast"></div>
@@ -265,13 +265,21 @@ const GPS_DENIED='Permiso de ubicación bloqueado. En Chrome toca el candado jun
 const posOf=p=>({lat:p.coords.latitude,lng:p.coords.longitude,acc:Math.round(p.coords.accuracy),t:p.timestamp||Date.now()});
 let lastPos=null; // última ubicación conocida (se actualiza mientras la app está abierta y hay una ruta en curso)
 function getPos1(high,timeout,maxAge){return new Promise((res,rej)=>navigator.geolocation.getCurrentPosition(p=>res(posOf(p)),e=>rej(e),{enableHighAccuracy:high,timeout,maximumAge:maxAge}))}
+/* Explica qué permiso falta: el de la página (Chrome lo bloqueó) o el de Chrome en Android */
+let gpsDeniedMsg=GPS_DENIED;
+async function deniedWhy(){
+  let st='';try{st=(await navigator.permissions.query({name:'geolocation'})).state}catch(e){}
+  const ext=inApp()?'<b>La app está abierta dentro de WhatsApp u otra app.</b> Toca ⋮ (arriba a la derecha) → <b>“Abrir en Chrome”</b> y vuelve a intentar. Si sigue igual:<br>':'';
+  if(st==='denied')gpsDeniedMsg=ext+'<b>Chrome bloqueó la ubicación para esta página.</b> En Chrome: ⋮ → Configuración → Configuración de sitios → Ubicación → busca <b>github.io</b> en “Bloqueados” y cámbialo a Permitir. Luego recarga.';
+  else gpsDeniedMsg=ext+'<b>El teléfono no le da la ubicación a Chrome.</b> En Ajustes del teléfono → Aplicaciones → Chrome → Permisos → Ubicación → <b>“Permitir solo mientras se usa la app”</b> y activa <b>“Usar ubicación precisa”</b>. Luego vuelve aquí y pulsa “Capturar de nuevo”.';
+  return GPS_DENIED}
 async function getPos(){
   if(!navigator.geolocation)throw new Error('Este navegador no da la ubicación. Abre la app en Chrome.');
   if(!window.isSecureContext)throw new Error('La ubicación necesita la dirección https de la app.');
   try{lastPos=await getPos1(true,15000,60000);return lastPos}
-  catch(e){if(e&&e.code===1)throw new Error(GPS_DENIED);
+  catch(e){if(e&&e.code===1)throw new Error(await deniedWhy());
     try{lastPos=await getPos1(false,15000,120000);return lastPos}
-    catch(e2){if(e2&&e2.code===1)throw new Error(GPS_DENIED);
+    catch(e2){if(e2&&e2.code===1)throw new Error(await deniedWhy());
       throw new Error('No se pudo obtener la ubicación. Revisa que la ubicación del teléfono esté encendida.')}}}
 /* Seguimiento en segundo plano mientras hay una ruta en curso: así la entrega ya tiene la coordenada lista */
 let gpsWatch=null;
@@ -561,7 +569,7 @@ async function deliver(r,s){
     const f=freshPos();if(f&&!force&&(!coord||f.acc<=coord.acc)){coord=f;show()}
     busy=true;if(!coord){g.className='gps';g.textContent='Obteniendo ubicación GPS…'}
     try{const c=await getPos();if(open&&(!coord||force||c.acc<=coord.acc||Date.now()-coord.t>60000)){coord=c;show()}}
-    catch(e){denied=e.message===GPS_DENIED;if(open&&!coord){g.className='gps';g.innerHTML=`<span class="over">${esc(e.message)}</span>`;if(denied)$('#dManD').open=true}}
+    catch(e){denied=e.message===GPS_DENIED;if(open&&!coord){g.className='gps';g.innerHTML=denied?`<span class="over">${gpsDeniedMsg}</span>`:`<span class="over">${esc(e.message)}</span>`;if(denied)$('#dManD').open=true}}
     finally{busy=false}};
   setDriver(true);trackGps(true);const onVis=()=>{if(document.visibilityState==='visible')gps()};document.addEventListener('visibilitychange',onVis);
   const retry=setInterval(()=>{if(!coord&&!denied)gps()},8000);
@@ -688,7 +696,8 @@ async function barcodeRead(src){
   return null}
 
 /* Navegadores dentro de WhatsApp, Facebook, Instagram, etc. bloquean la cámara */
-const inApp=()=>/FBAN|FBAV|FB_IAB|Instagram|WhatsApp|Line\/|Snapchat|TikTok|; wv\)/i.test(navigator.userAgent);
+/* "android-app://" en el referente = abierta desde una app (p. ej. WhatsApp) en una ventana de Chrome dentro de esa app */
+const inApp=()=>/FBAN|FBAV|FB_IAB|Instagram|WhatsApp|Line\/|Snapchat|TikTok|; wv\)/i.test(navigator.userAgent)||/^android-app:/.test(document.referrer||'');
 async function openCam(){
   if(!window.isSecureContext)throw{name:'Insecure'};
   if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw{name:'NoApi'};
