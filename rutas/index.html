@@ -166,7 +166,7 @@ const $=s=>document.querySelector(s),app=$('#app'),dlg=$('#dlg');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad=(n,l=2)=>String(n).padStart(l,'0');
 const todayStr=()=>{const d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`};
-const fmtDate=s=>s?s.split('-').reverse().join('/'):'—';
+const fmtDate=s=>/^\d{4}-\d\d-\d\d$/.test(s)?s.split('-').reverse().join('/'):'—';
 const fmtT=t=>t?new Date(t).toLocaleTimeString('es',{hour:'2-digit',minute:'2-digit'}):'—';
 const dur=ms=>{if(ms==null||isNaN(ms)||ms<0)return '—';const m=Math.round(ms/60000);return `${Math.floor(m/60)}:${pad(m%60)}`};
 const uid=()=>Math.random().toString(36).slice(2,8)+Date.now().toString(36);
@@ -201,6 +201,36 @@ function seed(){return{seq:2,base:null,ret:true,svcMin:30,speed:30,
     mkStop('TALLER Y REPUESTOS RPK',14.5783217771033,-91.725028505126005,[{doc:'1527420',guias:'GL20-GL21',paq:2}])]}]}}
 if(!S||!Array.isArray(S.routes))S=seed();
 S.deleted=S.deleted||[];
+/* Lo que llega de la hoja o de un archivo se revisa antes de usarlo: los números deben ser números
+   y los estados, los conocidos. Así un dato alterado no puede meter código en la pantalla. */
+function numOr(v){return v==null||v===''||typeof v==='object'||!isFinite(v)?null:+v}
+function cleanNums(o,ks){for(const k of ks)if(k in o)o[k]=numOr(o[k]);return o}
+function isObj(v){return !!v&&typeof v==='object'&&!Array.isArray(v)}
+function cleanRoute(r){
+  r.id=String(r.id||'').replace(/[^\w-]/g,'');
+  if(!/^\d{4}-\d\d-\d\d$/.test(r.fecha))r.fecha='';
+  if(!['Creada','En ruta','Finalizada'].includes(r.status))r.status='Creada';
+  for(const k of['placa','tipo','piloto'])r[k]=r[k]==null?'':String(r[k]);
+  cleanNums(r,['enRuta','finalizado','kmSalida','kmEntrada','upd']);
+  r.scan=isObj(r.scan)?r.scan:{};if(r.pos)r.pos=isObj(r.pos)?cleanNums(r.pos,['lat','lng','acc','t']):null;
+  r.stops=(Array.isArray(r.stops)?r.stops:[]).filter(isObj);
+  for(const s of r.stops){s.id=String(s.id||'').replace(/[^\w-]/g,'');
+    if(!['Pendiente','Entregado','No entregado'].includes(s.status))s.status='Pendiente';
+    cleanNums(s,['lat','lng','llegada','entregado']);
+    if(s.coord)s.coord=isObj(s.coord)?cleanNums(s.coord,['lat','lng','acc']):null;
+    s.docs=(Array.isArray(s.docs)?s.docs:[]).filter(isObj);s.docs.forEach(d=>cleanNums(d,['paq','total']));
+    if(s.fotos&&!Array.isArray(s.fotos))s.fotos=[]}
+  return r}
+function cleanCfg(c){
+  cleanNums(c,['svcMin','speed']);
+  if('base' in c)c.base=isObj(c.base)?cleanNums(c.base,['lat','lng']):null;
+  if('clients' in c){const o={};for(const[k,v]of Object.entries(isObj(c.clients)?c.clients:{}))if(isObj(v)&&v.name&&k!=='__proto__'){v.name=String(v.name);o[k]=cleanNums(v,['lat','lng'])}c.clients=o}
+  if('vehicles' in c)c.vehicles=(Array.isArray(c.vehicles)?c.vehicles:[]).filter(v=>isObj(v)&&v.placa).map(v=>({...v,placa:String(v.placa)}));
+  if('pilots' in c)c.pilots=(Array.isArray(c.pilots)?c.pilots:[]).map(String);
+  if(isObj(c.fuel)){cleanNums(c.fuel,['precio']);if(isObj(c.fuel.rend))cleanNums(c.fuel.rend,Object.keys(c.fuel.rend))}else if('fuel' in c)c.fuel=null;
+  if(isObj(c.alerts))cleanNums(c.alerts,Object.keys(c.alerts));else if('alerts' in c)c.alerts=null;
+  return c}
+S.routes=S.routes.filter(isObj).map(cleanRoute);cleanCfg(S);
 /* Flota y pilotos de la empresa (se agregan una sola vez; luego se administran en Ajustes) */
 const DEF_VEH=[['C196CDJ','PANEL'],['C643CDQ','PANEL'],['C580CBZ','PANEL'],['P546KXY','PICKUP'],['C712BXR','CAMION'],['C497BZN','CAMION'],['P895FPZ','PICKUP'],['C703CBS','PANEL'],['P199JNW','PICKUP'],['P421LTV','PICKUP'],['P547KXY','PICKUP'],['P092JZL','PANEL'],['P613FBL','PICKUP'],['P052LVX','PICKUP'],['P023LKG','PANEL'],['P944LGB','PICKUP'],['P548KXY','PICKUP'],['P911FFX','PANEL'],['C037BTS','PANEL'],['C513BLK','CAMION'],['M103JQY','MOTO'],['M301LYM','MOTO'],['P307FFY','PANEL']];
 /* Base de clientes (Reyes Clientes.xlsx): se carga una vez en cada equipo; para actualizarla, sube CLI_V */
@@ -373,25 +403,25 @@ const isDriver=()=>{try{return localStorage.getItem('rutasPiloto')==='1'}catch(e
 /* ============ router ============ */
 let map=null;
 /* ============ usuarios: enlace de pilotos y enlace de oficina ============ */
-/* El enlace define el acceso: con la clave de pilotos el equipo solo ve Rutas y Reporte (sin descargas)
-   y cada piloto elige su nombre; con la clave de oficina se ve todo. El PIN es opcional y se guarda cifrado (hash). */
+/* El enlace define el acceso. Cada piloto tiene el suyo: el servidor sabe quién es (SY.yo) y solo le manda sus rutas.
+   Con el enlace antiguo, compartido, el piloto elige su nombre. Con la clave de oficina se ve todo (PIN opcional). */
 const UKEY='rutasUsuario';let ME=null;try{ME=JSON.parse(localStorage.getItem(UKEY))}catch(e){}
 const rolOfi=()=>connected()&&SY.rol==='oficina';
 const pinOn=()=>!!(S.pins&&S.pins.__ofi);
-const logged=()=>rolOfi()?(!pinOn()||!!(ME&&ME.ofi&&ME.h===S.pins.__ofi)):connected()&&!!(ME&&!ME.ofi&&ME.name&&(!(S.pins||{})[ME.name]||ME.h===S.pins[ME.name]));
+const logged=()=>!SY.venc&&(rolOfi()?(!pinOn()||!!(ME&&ME.ofi&&ME.h===S.pins.__ofi)):connected()&&!!(ME&&!ME.ofi&&ME.name));
 const isOfi=()=>rolOfi()&&logged();
 const meName=()=>!rolOfi()&&ME&&!ME.ofi?ME.name:null;
 const canSee=r=>{const m=meName();return isOfi()||(!!m&&(r.piloto===m||(!r.piloto&&r.status==='Creada')))};
 async function hashPin(who,pin){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('primsa|'+norm(who)+'|'+pin));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
-function updUser(){const b=$('#userB');if(!b)return;const on=logged()&&(!rolOfi()||pinOn());b.hidden=!on;b.querySelector('span').textContent=on?`${ME.name} · Salir`:'';
+function updUser(){const b=$('#userB');if(!b)return;const on=logged()&&(!rolOfi()||pinOn());b.hidden=!on;b.querySelector('span').textContent=on?ME.name+(SY.yo?'':' · Salir'):'';
   document.querySelectorAll('nav [data-ofi]').forEach(a=>a.hidden=!isOfi())}
 function viewLogin(){
-  const ofi=rolOfi(),pins=S.pins||{};
-  if(!connected()){ // sin conexión no se trabaja: lo hecho quedaría solo en este teléfono
-    const n=S.routes.filter(r=>!r.demo).length;
+  const ofi=rolOfi(),pins=ofi?S.pins||{}:{};
+  if(!connected()||SY.venc){ // sin conexión no se trabaja: lo hecho quedaría solo en este teléfono
+    const n=S.routes.filter(r=>!r.demo&&(!connected()||r.dirty)).length;
     app.innerHTML=`<section class="hero cover"><div class="in"><div class="logo">PRIMSA</div><div class="tagline">MÁS QUE REPUESTOS</div><div class="kicker">RUTAS DE ENTREGA</div><div class="subk">Conecta este teléfono</div></div></section>
     <form id="cF" class="card" style="max-width:440px;margin:0 auto" autocomplete="off">
-      <p style="margin-top:0">Este teléfono <b>no está conectado</b> a la hoja de la oficina. Abre el <b>enlace de conexión</b> que te mandó la oficina, o cópialo y pégalo aquí:</p>
+      <p style="margin-top:0">${SY.venc?'El enlace de este teléfono <b>ya no sirve</b>. Pide a la oficina <b>tu enlace personal</b> y ábrelo, o cópialo y pégalo aquí:':'Este teléfono <b>no está conectado</b> a la hoja de la oficina. Abre el <b>enlace de conexión</b> que te mandó la oficina, o cópialo y pégalo aquí:'}</p>
       <label>Enlace de conexión<input id="cL" placeholder="https://…#conectar=…" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <p class="err" id="cE"></p><button class="btn" style="width:100%">Conectar</button>
       ${n?`<p class="mut" style="font-size:14px;margin-bottom:0">Las ${n} ruta${n>1?'s':''} guardada${n>1?'s':''} en este teléfono se suben a la hoja al conectarse.</p>`:''}</form>`;
@@ -414,7 +444,7 @@ function viewLogin(){
   setTimeout(()=>(need()?$('#lP'):$('#lU'))?.focus(),50)}
 async function setPin(who){
   const ofi=who==='__ofi';
-  const p=modal(`<h3>${ofi?'PIN de la oficina':'PIN de '+esc(who)}</h3><p class="mut" style="margin:0">De 4 a 8 números. ${ofi?'Se pedirá en los equipos conectados con el enlace de oficina.':'Dáselo en persona al piloto.'}</p>
+  const p=modal(`<h3>PIN de la oficina</h3><p class="mut" style="margin:0">De 4 a 8 números. Se pedirá en los equipos conectados con el enlace de oficina.</p>
     <label>PIN nuevo<input id="pn1" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label>
     <label>Repite el PIN<input id="pn2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label>
     <p class="err" id="pnE"></p><div class="actions"><button class="btn ghost" data-close="">Cancelar</button><button class="btn" id="pnOk">Guardar PIN</button></div>`);
@@ -426,7 +456,7 @@ async function setPin(who){
   S.pins=S.pins||{};S.pins[who]=h;
   if(ofi){ME={name:'Oficina',ofi:true,h};try{localStorage.setItem(UKEY,JSON.stringify(ME))}catch(x){}} // este equipo queda como oficina
   save();toast('PIN guardado');updUser();viewSettings()}
-$('#userB').onclick=async()=>{if(await ask('Cerrar sesión',`Saldrás como ${ME?.name}. ${ME?.ofi?' Para volver a entrar se pide el PIN.':''}`,'Salir')){ME=ME?.ofi?{name:ME.name,ofi:true}:null;try{localStorage.setItem(UKEY,JSON.stringify(ME))}catch(e){}go()}};
+$('#userB').onclick=async()=>{if(SY.yo)return;if(await ask('Cerrar sesión',`Saldrás como ${ME?.name}. ${ME?.ofi?' Para volver a entrar se pide el PIN.':''}`,'Salir')){ME=ME?.ofi?{name:ME.name,ofi:true}:null;try{localStorage.setItem(UKEY,JSON.stringify(ME))}catch(e){}go()}};
 
 function go(){
   const h=location.hash.slice(1)||(isOfi()?'tablero':'rutas');
@@ -444,7 +474,7 @@ function go(){
 }
 addEventListener('hashchange',()=>{if(/^#conectar=/.test(location.hash))return joinFromHash();go();scrollTo(0,0)});
 const R=id=>S.routes.find(r=>r.id===id);
-const statusCls=s=>'b-'+norm(s).toLowerCase().replace(/\s/g,'');
+const statusCls=s=>'b-'+norm(s).toLowerCase().replace(/[^a-z]/g,'');
 
 /* ============ vista: lista ============ */
 let qList='';
@@ -550,7 +580,7 @@ function viewRoute(id){
 
   if(cre){
     const cur=()=>R(id)||r; // la ruta vigente, aunque la sincronización la haya reemplazado
-    $('#rPlaca').onchange=e=>{const x=cur(),v=veh.find(y=>y.placa===e.target.value);x.placa=e.target.value;if(v){x.tipo=v.tipo;if(v.piloto)x.piloto=v.piloto}save();viewRoute(id)};
+    $('#rPlaca').onchange=e=>{const x=cur(),v=veh.find(y=>y.placa===e.target.value);x.placa=e.target.value;if(v){x.tipo=v.tipo;if(v.piloto&&!meName())x.piloto=v.piloto}save();viewRoute(id)};
     $('#rPiloto').onchange=e=>{cur().piloto=e.target.value.trim();save();viewRoute(id)};
     $('#rFecha').onchange=e=>{cur().fecha=e.target.value||todayStr();save()};
     const si=$('#scanIn');si.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();scanCode(r,si.value);si.value=''}};
@@ -841,8 +871,8 @@ async function evidence(r,s,print){
       <tr><td>Coordenada</td><td>${s.coord?`<a href="${mapsUrl(s.coord)}" target="_blank" rel="noopener">${coordTxt(s.coord)}</a>${s.coord.acc?` (±${s.coord.acc} m)`:''}${s.coord.manual?' · escrita a mano':''}`:'—'}</td></tr>
       ${s.obs?`<tr><td>Observaciones</td><td>${esc(s.obs)}</td></tr>`:''}
     </tbody></table>
-    <div class="ev">${fotos.filter(Boolean).map(f=>`<img src="${f}" alt="Foto de evidencia">`).join('')||'<p class="mut">Sin fotos</p>'}
-    ${firma?`<div class="lbl">Firma</div><img class="sigimg" src="${firma}" alt="Firma">`:''}</div>`;
+    <div class="ev">${fotos.filter(Boolean).map(f=>`<img src="${esc(f)}" alt="Foto de evidencia">`).join('')||'<p class="mut">Sin fotos</p>'}
+    ${firma?`<div class="lbl">Firma</div><img class="sigimg" src="${esc(firma)}" alt="Firma">`:''}</div>`;
   if(print){const pr=$('#print');pr.innerHTML=`<h2>Comprobante de entrega</h2>${body}`;window.print();return}
   await modal(`${body}<div class="actions"><button class="btn ghost" id="evP">Imprimir comprobante</button><button class="btn" data-close="">Cerrar</button></div>`.replace('id="evP"','id="evP" data-s="'+s.id+'"'));
 }
@@ -1079,10 +1109,10 @@ async function exportRoute(r){
 async function importData(file){
   try{const d=JSON.parse(await file.text());if(d.tipo!=='rutasEntrega'||!Array.isArray(d.routes))throw new Error('El archivo no es de esta aplicación');
     for(const [k,v] of Object.entries(d.ev||{}))await evPut(k,v);
-    let n=0;for(const r of d.routes){r.scan=r.scan||{};r.upd=Date.now();r.dirty=true;const i=S.routes.findIndex(x=>x.id===r.id);if(i>=0)S.routes[i]=r;else S.routes.push(r);n++;
+    let n=0;for(const r of d.routes.filter(isObj)){cleanRoute(r);r.upd=Date.now();r.dirty=true;const i=S.routes.findIndex(x=>x.id===r.id);if(i>=0)S.routes[i]=r;else S.routes.push(r);n++;
       const sq=parseInt(String(r.id).replace(/\D/g,''),10);if(sq>=S.seq)S.seq=sq+1;r.stops.forEach(s=>rememberClient(s.cliente,s.lat,s.lng,s.codigo))}
     (d.vehicles||[]).forEach(v=>{if(!S.vehicles.some(x=>x.placa===v.placa))S.vehicles.push(v)});
-    if(d.config)Object.assign(S,d.config);
+    if(isObj(d.config))Object.assign(S,cleanCfg(d.config));
     save();toast(`${n} ruta(s) importada(s)`);go()}catch(e){toast('No se pudo importar: '+e.message,1)}
 }
 $('#importFile').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)importData(f)};
@@ -1391,11 +1421,12 @@ function viewSettings(){
   </div>
   <h2>Usuarios y PIN</h2>
   <div class="card">
-    <p style="margin-top:0">Con el <b>enlace de pilotos</b>, cada piloto elige su nombre y <b>solo ve sus rutas</b>, en Rutas y Reporte, sin descargar. Con el <b>enlace de oficina</b> se ve todo. El PIN es opcional: si un piloto tiene PIN, se le pide al entrar, así nadie puede entrar con su nombre.</p>
-    <div class="row"><b class="sp">Oficina</b><span class="mut">${pinOn()?'PIN activo ✓':'Sin PIN: quien tenga el enlace de oficina entra directo'}</span><button class="btn sm" data-pin="__ofi">${pinOn()?'Cambiar PIN':'Activar PIN de oficina'}</button>${Object.keys(S.pins||{}).length?'<button class="btn danger sm" id="pinOff">Quitar todos los PIN</button>':''}</div>
-    <table class="stack" style="margin-top:10px"><thead><tr><th>Piloto</th><th>PIN</th><th></th></tr></thead><tbody>
-    ${S.pilots.map(p=>`<tr><td>${esc(p)}</td><td>${S.pins&&S.pins[p]?'Asignado ✓':'<span class="mut">Sin PIN</span>'}</td><td class="r"><button class="link" data-pin="${esc(p)}">${S.pins&&S.pins[p]?'Cambiar PIN':'Asignar PIN'}</button></td></tr>`).join('')}
+    <p style="margin-top:0">Cada piloto tiene <b>su propio enlace</b>: al abrirlo, la app ya sabe quién es y la hoja solo le manda <b>sus rutas</b>. Manda cada enlace solo a su dueño. Si pierde el teléfono o lo comparte, pulsa <b>Renovar</b>: el enlace anterior deja de servir. Al quitar un piloto de la lista también pierde el acceso.</p>
+    <div class="row"><b class="sp">Oficina</b><span class="mut">${pinOn()?'PIN activo ✓':'Sin PIN: quien tenga el enlace de oficina entra directo'}</span><button class="btn sm" data-pin="__ofi">${pinOn()?'Cambiar PIN':'Activar PIN de oficina'}</button>${pinOn()?'<button class="btn danger sm" id="pinOff">Quitar PIN</button>':''}</div>
+    ${isOfi()?`<table class="stack" style="margin-top:10px"><thead><tr><th>Piloto</th><th></th></tr></thead><tbody>
+    ${S.pilots.map(p=>`<tr><td>${esc(p)}</td><td class="r"><button class="link" data-lk="${esc(p)}">Copiar enlace</button> &nbsp;<button class="link" data-rn="${esc(p)}">Renovar</button></td></tr>`).join('')}
     </tbody></table>
+    <div class="row" style="margin-top:12px"><span class="sp">${SY.comp?'El <b>enlace antiguo</b>, el mismo para todos, sigue activo: con él se descargan las rutas de todos. Apágalo cuando cada piloto ya haya abierto el suyo.':'Enlace antiguo apagado ✓ Solo funcionan los enlaces personales.'}</span><button class="btn ${SY.comp?'':'ghost'} sm" id="compB">${SY.comp?'Apagar enlace antiguo':'Volver a activarlo'}</button></div>`:''}
   </div>
   <h2 id="clientes">Base de clientes · ${cl.length}</h2>
   <p class="mut" style="margin-top:-6px">Con el código, la app llena sola el nombre del cliente. La coordenada se guarda en la primera entrega.</p>
@@ -1413,8 +1444,8 @@ function viewSettings(){
     </form>
     <div class="row" style="margin-top:10px"><button class="btn" id="syS">Guardar y probar</button>${connected()?'<button class="btn ghost" id="syN">Sincronizar ahora</button><button class="btn danger" id="syX">Desconectar</button>':''}</div>
     ${connected()?`<div class="card" style="margin:12px 0 0;background:var(--soft,#f4f4f4)"><b>Enlaces de conexión</b>
-      <p class="mut" style="font-size:14px;margin:6px 0 10px"><b>Pilotos:</b> solo ven Rutas y Reporte, sin descargar. <b>Oficina:</b> ve todo. Mándalos por WhatsApp; al abrirlos en Chrome el teléfono queda conectado. Cada enlace lleva su clave: no mandes el de oficina a los pilotos.</p>
-      <div class="row">${SY.kp?'<button class="btn mint" data-sl="p">Copiar enlace de pilotos</button>':''}<button class="btn ghost" data-sl="o">Copiar enlace de oficina</button></div><textarea id="syLT" rows="3" hidden readonly style="margin-top:8px"></textarea></div>`:''}
+      <p class="mut" style="font-size:14px;margin:6px 0 10px">Los de los pilotos están arriba, en <b>Usuarios y PIN</b>. El de <b>oficina</b> ve y cambia todo: no se lo mandes a los pilotos.</p>
+      <div class="row"><button class="btn ghost" data-sl="o">Copiar enlace de oficina</button></div></div>`:''}
     <p id="syM" class="mut" style="margin-bottom:0">${connected()?esc(syncTxt()):'Sin conexión configurada: los datos quedan solo en este equipo.'}</p>
   </div>
   <h2>Respaldo</h2>
@@ -1432,7 +1463,7 @@ function viewSettings(){
   app.querySelectorAll('[data-fr]').forEach(s=>s.onchange=()=>{const f=fuelCfg();f.rend[s.dataset.fr]=Math.max(1,+s.value||FUEL_DEF.rend[s.dataset.fr]);S.fuel=f;save();toast('Rendimiento guardado')});
   app.querySelectorAll('[data-al]').forEach(s=>s.onchange=()=>{const a=alertCfg(),v=+s.value;if(v>0)a[s.dataset.al]=v;S.alerts=a;save();toast('Alerta guardada')});
   app.querySelectorAll('[data-pin]').forEach(b=>b.onclick=()=>setPin(b.dataset.pin));
-  $('#pinOff')&&($('#pinOff').onclick=async()=>{if(await ask('Quitar todos los PIN','Los pilotos entrarán solo eligiendo su nombre y la oficina sin PIN.','Quitar',1)){S.pins={};ME=null;try{localStorage.removeItem(UKEY)}catch(e){}save();updUser();viewSettings()}});
+  $('#pinOff')&&($('#pinOff').onclick=async()=>{if(await ask('Quitar PIN','Quien tenga el enlace de oficina entrará sin PIN.','Quitar',1)){S.pins={};ME=null;try{localStorage.removeItem(UKEY)}catch(e){}save();updUser();viewSettings()}});
   app.querySelectorAll('[data-vp]').forEach(s=>s.onchange=()=>{S.vehicles[+s.dataset.vp].piloto=s.value;save();toast('Piloto habitual guardado')});
   app.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{S.pilots.splice(+b.dataset.p,1);save();viewSettings()});
   $('#pF').onsubmit=e=>{e.preventDefault();const n=$('#pN').value.trim();if(!n)return;if(S.pilots.some(x=>norm(x)===norm(n))){toast('Ese piloto ya existe',1);return}S.pilots.push(n);save();viewSettings()};
@@ -1447,8 +1478,14 @@ function viewSettings(){
   $('#syS').onclick=async()=>{const m=$('#syM');m.textContent='Probando conexión…';
     try{const j=await connectTo($('#syU').value.trim(),$('#syK').value);m.textContent=`Conectado a la hoja “${j.hoja}”. Sincronizando…`;await sync();viewSettings()}
     catch(e){m.textContent=e.message}};
-  app.querySelectorAll('[data-sl]').forEach(b=>b.onclick=async()=>{const p=b.dataset.sl==='p',l=joinLink(p?SY.kp:SY.k);
-    try{await navigator.clipboard.writeText(l);toast(p?'Enlace de pilotos copiado':'Enlace de oficina copiado: no lo mandes a los pilotos')}catch(e){$('#syLT').hidden=false;$('#syLT').value=l;$('#syLT').select()}});
+  const copiar=async(l,msg)=>{try{await navigator.clipboard.writeText(l);toast(msg)}catch(e){modal(`<h3>Copia el enlace</h3><textarea rows="5" readonly>${esc(l)}</textarea><div class="actions"><button class="btn" data-close="">Cerrar</button></div>`);dlg.querySelector('textarea').select()}};
+  app.querySelectorAll('[data-sl]').forEach(b=>b.onclick=()=>copiar(joinLink(SY.k),'Enlace de oficina copiado: no lo mandes a los pilotos'));
+  const enlacePiloto=async(n,renovar)=>{try{await sync();const j=await api({a:'claves',nombres:[n],...(renovar?{renovar:n}:{})});await copiar(joinLink(j.claves[0][1]),(renovar?'Enlace nuevo de ':'Enlace de ')+n+' copiado')}catch(e){toast(e.message,1)}};
+  app.querySelectorAll('[data-lk]').forEach(b=>b.onclick=()=>enlacePiloto(b.dataset.lk));
+  app.querySelectorAll('[data-rn]').forEach(b=>b.onclick=async()=>{const n=b.dataset.rn;if(await ask('Renovar enlace',`El enlace actual de ${n} dejará de servir y su teléfono pedirá el nuevo. Lo que tenga sin subir se conserva.`,'Renovar',1))enlacePiloto(n,true)});
+  $('#compB')&&($('#compB').onclick=async()=>{const on=!SY.comp;
+    if(!on&&!await ask('Apagar enlace antiguo','Los teléfonos que sigan con el enlace antiguo pedirán el enlace personal de su piloto. Lo que tengan sin subir se conserva y sube al abrirlo.','Apagar',1))return;
+    try{const j=await api({a:'compartida',on});SY.comp=j.compartida;try{localStorage.setItem(SKEY,JSON.stringify(SY))}catch(e){}toast(on?'Enlace antiguo activado':'Enlace antiguo apagado');keepY()}catch(e){toast(e.message,1)}});
   $('#syN')&&($('#syN').onclick=async()=>{await sync();viewSettings()});
   $('#syX')&&($('#syX').onclick=async()=>{if(await ask('Desconectar','Este equipo dejará de sincronizar. Los datos de la hoja de Google no se borran.','Desconectar',1)){SY.url='';SY.k='';try{localStorage.removeItem(SKEY)}catch(e){}updSyncBadge();viewSettings()}});
   $('#bkX').onclick=async()=>{if(await ask('Borrar todos los datos','Se eliminarán todas las rutas, vehículos y evidencias de este dispositivo. No se puede deshacer.','Borrar todo',1)){
@@ -1457,22 +1494,30 @@ function viewSettings(){
 
 /* ============ sincronización con Google Sheets (Apps Script) ============ */
 const SKEY='rutasEntrega.sync';
-const SY={url:'',k:'',rol:'',kp:''};
+const SY={url:'',k:'',rol:'',yo:'',venc:false,comp:true}; // yo: piloto dueño del enlace; venc: el enlace ya no sirve; comp: sigue activo el enlace antiguo compartido
 try{Object.assign(SY,JSON.parse(localStorage.getItem(SKEY))||{})}catch(e){}
 const connected=()=>!!(SY.url&&SY.k);
 /* Conecta este equipo a la hoja. La primera vez, lo que ya existía en el equipo se sube (menos la ruta de ejemplo). */
 async function connectTo(url,k){
   if(!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(url))throw new Error('La URL debe ser la de la aplicación web de Apps Script (https://script.google.com/…/exec).');
   if(!k)throw new Error('Escribe la clave');
+  const otra=connected()&&SY.url!==url;
+  if(otra){const n=pendCount();
+    if(!await ask('¿Cambiar de servidor?',`Este equipo ya está conectado a la hoja de tu empresa y este enlace lo conecta a OTRO servidor. Si no te lo mandó la oficina, pulsa Cancelar.${n?` Se perderán ${n} cambio(s) sin subir.`:''}`,'Cambiar de servidor',1))throw new Error('Se mantuvo la conexión de siempre')}
   let j;try{j=await api({a:'ping'},{url,k})}catch(e){throw new Error('No se pudo conectar: '+e.message)}
-  const first=!connected()||SY.url!==url;
+  while(busy)await new Promise(r=>setTimeout(r,100)); // que no termine a medias una sincronización con la conexión anterior
+  const first=!connected(),nueva=!first&&!otra&&SY.k!==k;
+  if(otra){ // lo que vino de una hoja no se manda a otra
+    S.routes=[];S.deleted=[];S.clients={};S.pins={};S.base=null;S.since=0;S.cfgUpd=0;S.cfgDirty=false;snapCfg=JSON.stringify(cfgObj())}
+  if(nueva){ // otra clave de la misma hoja: se baja todo de nuevo, solo lo que esta clave puede ver
+    S.routes=S.routes.filter(r=>r.dirty);S.since=0}
   if(first){S.routes=S.routes.filter(r=>!(r.demo&&r.status==='Creada'));
     // un viaje de este equipo con el mismo número que uno de la hoja recibe un número nuevo: así no se tapan
     const cfg={url,k},srv={};(await api({a:'pull',since:0},cfg)).routes.forEach(x=>srv[x.id]=x);
     for(const r of S.routes){const o=srv[r.id];
       if(o&&!(!o.deleted&&o.stops&&o.stops[0]&&r.stops[0]&&o.stops[0].id===r.stops[0].id))await renameRoute(r,(await api({a:'next'},cfg)).id)}
     S.deleted=[]} // lo borrado antes de conectarse nunca estuvo en la hoja
-  SY.url=url;SY.k=k;setRol(j);
+  SY.url=url;SY.k=k;SY.venc=false;setRol(j);save(true);
   if(first){
     S.routes.forEach(r=>{r.upd=r.upd||Date.now();r.dirty=true;snap[r.id]=routeJson(r)});S.since=0;
     S.cfgUpd=1;S.cfgDirty=true;save(true)} /* cfgUpd=1: si la hoja ya tiene vehículos/clientes, ganan los de la hoja */
@@ -1487,17 +1532,19 @@ async function renameRoute(r,nid){
   delete snap[old];r.id=nid;
   const n=parseInt(nid.replace(/\D/g,''),10);if(n>=S.seq)S.seq=n+1}
 /* Rol del equipo según la clave del enlace (lo dice el servidor): oficina o piloto */
-function setRol(j){const rol=j.rol==='oficina'?'oficina':'piloto',ch=rol!==SY.rol;SY.rol=rol;SY.kp=rol==='oficina'?(j.kp||SY.kp||''):'';
+function setRol(j){const rol=j.rol==='oficina'?'oficina':'piloto',yo=rol==='piloto'?String(j.piloto||''):'',ch=rol!==SY.rol||yo!==SY.yo||SY.venc;
+  SY.rol=rol;SY.yo=yo;SY.venc=false;SY.comp=j.compartida!==false;delete SY.kp;
+  if(yo&&(ME?.name!==yo||ME.ofi)){ME={name:yo,ofi:false};try{localStorage.setItem(UKEY,JSON.stringify(ME))}catch(e){}}
   try{localStorage.setItem(SKEY,JSON.stringify(SY))}catch(e){}if(ch)needRender=true}
 /* Enlaces de conexión: la URL y la clave van después de "#", que el navegador no envía a ningún servidor */
-const joinLink=(k=SY.k)=>location.origin+location.pathname+'#conectar='+btoa(unescape(encodeURIComponent(JSON.stringify({u:SY.url,k})))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const joinLink=k=>location.origin+location.pathname+'#conectar='+btoa(unescape(encodeURIComponent(JSON.stringify({u:SY.url,k})))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 function joinFromHash(){
   const m=location.hash.match(/^#conectar=([\w-]+)/);if(!m)return;
   history.replaceState(null,'',location.pathname+'#rutas'); // la clave no queda en la barra ni en el historial
   let d;try{d=JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g,'+').replace(/_/g,'/')))))}catch(e){toast('El enlace de conexión está incompleto. Pide que te lo manden de nuevo.',1);return}
   toast('Conectando con la hoja de Google…');
   connectTo(d.u,d.k).then(async j=>{await sync();if(j.rol==='oficina')history.replaceState(null,'',location.pathname+location.search+'#tablero');
-    toast(j.rol==='oficina'?'✓ Conectado como oficina':'✓ Conectado. Elige tu nombre para empezar');go()}).catch(e=>toast(e.message,1))}
+    toast(j.rol==='oficina'?'✓ Conectado como oficina':j.piloto?'✓ Conectado. Bienvenido, '+j.piloto:'✓ Conectado. Elige tu nombre para empezar');go()}).catch(e=>toast(e.message,1))}
 let syncSt='local',syncErr='',syncAt=0,busy=false,again=false,pushT=null,needRender=false;
 async function api(body,cfg=SY){
   const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),body.data?90000:30000);
@@ -1530,7 +1577,7 @@ function applyRemote(rr){
   if(rr.deleted){if(l&&!(l.dirty&&(l.upd||0)>(rr.upd||0))){S.routes.splice(i,1);delete snap[rr.id];return true}return false}
   if(l&&l.dirty&&(l.upd||0)>(rr.upd||0))return false; // lo local es más nuevo: se sube
   if(l&&!l.dirty&&(l.upd||0)===(rr.upd||0))return false;
-  rr.dirty=false;rr.scan=rr.scan||{};snap[rr.id]=routeJson(rr);
+  cleanRoute(rr);rr.dirty=false;snap[rr.id]=routeJson(rr);
   if(i>=0)S.routes[i]=rr;else S.routes.push(rr);
   const n=parseInt(String(rr.id).replace(/\D/g,''),10);if(n>=S.seq)S.seq=n+1;
   rr.stops.forEach(s=>{const k=norm(s.cliente);if(!S.clients[k])rememberClient(s.cliente,s.lat,s.lng,s.codigo,true)});
@@ -1564,12 +1611,12 @@ async function sync(){
     const p=await api({a:'pull',since:S.since||0});
     p.routes.forEach(x=>{if(applyRemote(x))needRender=true});
     if(p.config&&!S.cfgDirty&&(p.config.upd||0)>(S.cfgUpd||0)){
-      const{upd,...c}=p.config;const mine=S.clients||{};Object.assign(S,c);S.pilots=S.pilots||[];S.clients=S.clients||{};
+      const{upd,...c}=cleanCfg(p.config);const mine=S.clients||{};Object.assign(S,c);S.pilots=S.pilots||[];S.clients=S.clients||{};
       // clientes: se unen (ningún equipo pierde los clientes que aprendió)
       let extra=false;for(const[k,v]of Object.entries(mine)){const o=S.clients[k];if(!o){S.clients[k]=v;extra=true}else if(o.lat==null&&v.lat!=null){o.lat=v.lat;o.lng=v.lng;extra=true}}
       S.cfgUpd=upd;snapCfg=JSON.stringify(cfgObj());if(extra){S.cfgUpd=Date.now();S.cfgDirty=true;snapCfg=JSON.stringify(cfgObj());again=true}needRender=true}
     if(p.rol)setRol(p);S.since=p.now;save(true);setSync('ok');
-  }catch(e){setSync('err',e.message)}
+  }catch(e){if(/^Clave incorrecta/.test(e.message)&&!SY.venc){SY.venc=true;try{localStorage.setItem(SKEY,JSON.stringify(SY))}catch(x){}needRender=true}setSync('err',e.message)}
   finally{busy=false;updSyncBadge();softRender();if(again){again=false;setTimeout(sync,300)}}
 }
 function softRender(){
