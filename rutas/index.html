@@ -1482,6 +1482,9 @@ const joinLink=(k=SY.k)=>location.origin+location.pathname+'#conectar='+btoa(une
 function joinFromHash(){
   const m=location.hash.match(/^#conectar=([\w-]+)/);if(!m)return;
   history.replaceState(null,'',location.pathname+'#rutas'); // la clave no queda en la barra ni en el historial
+  joinFromCode(m[1])}
+function joinFromCode(code){
+  const m=[0,code];
   let d;try{d=JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g,'+').replace(/_/g,'/')))))}catch(e){toast('El enlace de conexión está incompleto. Pide que te lo manden de nuevo.',1);return}
   toast('Conectando con la hoja de Google…');
   connectTo(d.u,d.k).then(async j=>{await sync();if(j.rol==='oficina')history.replaceState(null,'',location.pathname+location.search+'#tablero');
@@ -1565,7 +1568,15 @@ function softRender(){
   const a=document.activeElement;
   if(dlg.open||(a&&app.contains(a)&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)))return; // no interrumpir al usuario
   needRender=false;const y=scrollY;go();scrollTo(0,y)}
-$('#syncB').onclick=()=>{if(connected())sync();else location.hash='ajustes'};
+$('#syncB').onclick=()=>{if(connected())sync();else pasteJoin()};
+/* iPhone: el ícono de la pantalla de inicio guarda sus datos aparte de Safari, y al tocar un enlace se abre Safari.
+   Aquí se puede pegar el enlace de conexión para conectar este mismo lugar. */
+async function pasteJoin(){
+  const p=modal(`<h3>Conectar este teléfono</h3><p>Pega aquí el enlace de conexión que te mandó la oficina por WhatsApp (mantén presionado el enlace → Copiar).</p><label>Enlace de conexión<textarea id="pjIn" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label><p class="err" id="pjErr"></p><div class="actions"><button class="btn ghost" data-close="">Cancelar</button>${isOfi()||!logged()?'<button class="btn ghost" data-close="aj">Ajustes</button>':''}<button class="btn" id="pjOk">Conectar</button></div>`);
+  let code='';
+  $('#pjOk').onclick=()=>{const m=$('#pjIn').value.trim().match(/#conectar=([\w-]+)/);if(!m){$('#pjErr').textContent='Ese no es el enlace de conexión. Debe contener “#conectar=”.';return}code=m[1];done('ok')};
+  const r=await p;
+  if(r==='ok')joinFromCode(code);else if(r==='aj')location.hash='ajustes'}
 addEventListener('online',()=>sync());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
 setInterval(()=>{if(!document.hidden)sync()},30000);
