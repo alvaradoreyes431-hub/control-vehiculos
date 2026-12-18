@@ -1170,9 +1170,14 @@ function viewBoard(){
   <h2>Mapa en vivo</h2>
   <p class="mut" style="margin-top:-6px;font-size:14px">Naranja: última ubicación de cada piloto (se envía cada 3 minutos mientras tiene la app abierta). Números: clientes pendientes.</p>
   <div id="map"></div>
-  <h2>Rutas en curso · ${enr.length}</h2>
-  <div class="scroll"><table><thead><tr><th>Viaje</th><th>Piloto</th><th>Placa</th><th>Avance</th><th>Siguiente cliente</th><th>Salió</th><th>Tiempo</th><th>Última ubicación</th></tr></thead><tbody>
-  ${enr.map(r=>{const nx=r.stops.find(s=>s.status==='Pendiente');return `<tr><td><a href="#ruta-${esc(r.id)}">${esc(r.id)}</a></td><td>${esc(r.piloto)}</td><td>${esc(r.placa)}</td><td>${doneStops(r)}/${r.stops.length}</td><td>${nx?esc(nx.cliente)+(nx.llegada?' <span class="badge">llegó '+fmtT(nx.llegada)+'</span>':''):'—'}</td><td>${fmtT(r.enRuta)}</td><td>${dur(tRuta(r))} h</td><td>${r.pos?ago(r.pos.t):'—'}</td></tr>`}).join('')||'<tr><td colspan="8" class="mut">No hay rutas en curso.</td></tr>'}
+  <h2>Seguimiento de rutas de hoy · ${vis.filter(r=>r.enRuta).length}</h2>
+  <p class="mut" style="margin-top:-6px;font-size:14px">Debajo de cada ruta: la hora de llegada y de entrega en cada cliente.</p>
+  <div class="scroll"><table><thead><tr><th>Viaje</th><th>Piloto</th><th>Placa</th><th>Estado</th><th>Avance</th><th>Siguiente cliente</th><th>Salió</th><th>Última llegada</th><th>Última entrega</th><th>Finalizado</th><th>Tiempo</th><th>Última ubicación</th></tr></thead><tbody>
+  ${vis.filter(r=>r.enRuta).sort((a,b)=>(a.status==='En ruta'?0:1)-(b.status==='En ruta'?0:1)||(b.enRuta-a.enRuta)).map(r=>{const nx=r.stops.find(s=>s.status==='Pendiente'),mx=a=>a.length?Math.max(...a):null;
+    const lleg=mx(r.stops.map(s=>s.llegada).filter(Boolean)),ent=mx(r.stops.filter(s=>s.status!=='Pendiente').map(s=>s.entregado).filter(Boolean));
+    const det=r.stops.map((s,i)=>`<span style="white-space:nowrap">${i+1}. ${esc(s.cliente)}: ${s.llegada?'llegó '+fmtT(s.llegada):'sin llegada'}${s.entregado?` · ${s.status==='Entregado'?'entregó':'no entregado'} ${fmtT(s.entregado)}`:''}</span>`).join(' &nbsp;|&nbsp; ');
+    return `<tr><td><a href="#ruta-${esc(r.id)}">${esc(r.id)}</a></td><td>${esc(r.piloto)}</td><td>${esc(r.placa)}</td><td><span class="badge ${statusCls(r.status)}">${esc(r.status)}</span></td><td>${doneStops(r)}/${r.stops.length}</td><td>${nx?esc(nx.cliente)+(nx.llegada?' <span class="badge">llegó '+fmtT(nx.llegada)+'</span>':''):'—'}</td><td>${fmtT(r.enRuta)}</td><td>${fmtT(lleg)}</td><td>${fmtT(ent)}</td><td>${fmtT(r.finalizado)}</td><td>${dur(tRuta(r))} h</td><td>${r.status==='En ruta'&&r.pos?ago(r.pos.t):'—'}</td></tr>
+    <tr><td colspan="12" class="mut" style="font-size:13px;padding-top:0">${det||'Sin clientes'}</td></tr>`}).join('')||'<tr><td colspan="12" class="mut">Ninguna ruta ha salido hoy.</td></tr>'}
   </tbody></table></div>
   <h2>Hoy por piloto</h2>
   ${perfTable(hoy)}`;
