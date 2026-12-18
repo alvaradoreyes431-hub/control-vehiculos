@@ -125,6 +125,12 @@ dialog .in{padding:20px;display:grid;gap:12px}
 details summary{cursor:pointer;font-weight:600;padding:8px 0}
 #print{display:none}
 @media print{body>*:not(#print){display:none!important}#print{display:block;color:#000;font:13px Inter,sans-serif}#print img{max-width:48%;margin:4px}}
+[hidden]{display:none!important}
+.tl{list-style:none;margin:8px 0 0;padding:0 0 0 18px;border-left:3px solid var(--line)}
+.tl li{position:relative;padding:4px 0 8px}.tl li::before{content:"";position:absolute;left:-26px;top:9px;width:13px;height:13px;border-radius:50%;background:var(--mut);border:2px solid var(--bg)}
+.tl li.go::before{background:#ff7a1a}.tl li.arr::before{background:#e0a800}.tl li.ok::before{background:var(--ok)}.tl li.no::before{background:var(--bad)}.tl li.fin::before{background:var(--ink)}
+.alert{border-left:5px solid var(--bad);padding:10px 14px;background:var(--card);border-radius:10px;margin-bottom:8px}.alert.warn{border-left-color:#e0a800}
+.pin.drv{background:#ff7a1a;width:auto!important;min-width:30px;padding:0 8px;border-radius:99px;white-space:nowrap;font-size:12px}
 .kv td:first-child{color:var(--mut);white-space:nowrap;width:1%;padding-inline-end:12px}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:2px 0;padding-inline-start:7.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mut)}.stack td:empty{display:none}.stack tfoot td::before{content:none}.stack tfoot td{padding-inline-start:0}}
 @media(prefers-reduced-motion:reduce){#toast{transition:none}}
@@ -135,11 +141,13 @@ details summary{cursor:pointer;font-weight:600;padding:8px 0}
 <header><div class="in">
   <div class="brand"><b>PRIMSA</b><span>Rutas de entrega</span></div>
   <nav>
+    <a href="#tablero" data-v="tablero" data-ofi>Tablero</a>
     <a href="#rutas" data-v="rutas">Rutas</a>
     <a href="#reporte" data-v="reporte">Reporte</a>
-    <a href="#ajustes" data-v="ajustes">Ajustes</a>
+    <a href="#ajustes" data-v="ajustes" data-ofi>Ajustes</a>
   </nav>
   <button id="syncB" class="sync" type="button" title="Sincronizar ahora"><i></i><span>Solo este equipo</span></button>
+  <button id="userB" class="sync" type="button" hidden title="Cerrar sesión"><span></span></button>
 </div></header>
 <div id="inAppWarn" hidden style="background:#ffe08a;color:#3d2a00;padding:10px 16px;font-weight:500;text-align:center">Abriste la app desde WhatsApp u otra app: aquí pueden fallar la ubicación y la cámara. Toca el menú ⋮ y elige <b>“Abrir en Chrome”</b>.</div>
 <main id="app"><p class="mut">Cargando…</p></main>
@@ -207,7 +215,7 @@ if(!(S.listsV>=1)){
 S.routes.forEach(r=>{r.scan=r.scan||{};r.stops.forEach(s=>rememberClient(s.cliente,s.lat,s.lng,s.codigo,true))});
 /* Detección de cambios: cada ruta modificada recibe hora de actualización (upd) y queda pendiente de subir (dirty) */
 const routeJson=r=>{const{upd,dirty,...x}=r;return JSON.stringify(x)};
-const cfgObj=()=>({vehicles:S.vehicles,pilots:S.pilots,clients:S.clients,base:S.base,ret:S.ret,svcMin:S.svcMin,speed:S.speed});
+const cfgObj=()=>({vehicles:S.vehicles,pilots:S.pilots,clients:S.clients,base:S.base,ret:S.ret,svcMin:S.svcMin,speed:S.speed,pins:S.pins||{},fuel:S.fuel||null,alerts:S.alerts||null});
 const snap={};let snapCfg='';
 function track(){
   let ch=false;
@@ -255,6 +263,31 @@ function scanProg(r){const g=guiasRoute(r);const n=g.filter(x=>r.scan&&r.scan[x.
 const kmRec=r=>r.kmEntrada!=null&&r.kmSalida!=null?r.kmEntrada-r.kmSalida:null;
 const tRuta=r=>r.enRuta?(r.finalizado||Date.now())-r.enRuta:null;
 const doneStops=r=>r.stops.filter(s=>s.status!=='Pendiente').length;
+/* Combustible: km recorridos ÷ rendimiento del vehículo (km por galón) × precio del galón */
+const FUEL_DEF={precio:30,rend:{PANEL:35,PICKUP:30,CAMION:15,MOTO:100}};
+const fuelCfg=()=>({...FUEL_DEF,...(S.fuel||{}),rend:{...FUEL_DEF.rend,...((S.fuel||{}).rend||{})}});
+const rendOf=r=>{const v=(S.vehicles||[]).find(x=>x.placa===r.placa);return +(v&&v.rend)||fuelCfg().rend[norm((v&&v.tipo)||r.tipo)]||null};
+const galRoute=r=>{const k=kmRec(r),rd=rendOf(r);return k!=null&&rd?k/rd:null};
+const costRoute=r=>{const g=galRoute(r);return g!=null?g*(+fuelCfg().precio||0):null};
+const fmtGal=n=>n==null?'—':(+n).toLocaleString('es',{maximumFractionDigits:2});
+const fmtMoney=n=>n==null?'—':'Q '+(+n).toLocaleString('es-GT',{minimumFractionDigits:2,maximumFractionDigits:2});
+/* Alertas: se configuran en Ajustes */
+const ALERT_DEF={horas:8,distM:300,sinPosMin:30};
+const alertCfg=()=>({...ALERT_DEF,...(S.alerts||{})});
+function alertsFor(rs){const A=alertCfg(),now=Date.now(),out=[],add=(lvl,r,msg)=>out.push({lvl,r,msg});
+  for(const r of rs){const who=`${r.id} · ${r.piloto||'sin piloto'}`;
+    if(r.status==='En ruta'){
+      if(tRuta(r)>A.horas*3600000)add('bad',r,`${who}: lleva ${dur(tRuta(r))} h en ruta (más de ${A.horas} h)`);
+      const lp=r.pos?r.pos.t:r.enRuta;if(now-lp>A.sinPosMin*60000)add('warn',r,`${who}: sin ubicación del piloto ${r.pos?ago(r.pos.t):'desde que salió'} (¿app cerrada o sin señal?)`);
+      if(r.fecha===todayStr())r.stops.forEach(s=>{const c=cliOf(s);if(s.status==='Pendiente'&&c.hFin&&hmNow()>c.hFin)add('warn',r,`${who}: ${s.cliente} recibe hasta las ${c.hFin} y sigue pendiente`)})}
+    r.stops.forEach(s=>{
+      if(s.coord&&hasC(s.coord)&&!s.coord.manual&&hasC(s)){const m=Math.round(hav(s,s.coord)*1000);if(m>A.distM)add('bad',r,`${who}: ${s.cliente} se marcó ${s.status.toLowerCase()} a ${m>=1000?fmtKm(m/1000)+' km':m+' m'} del cliente`)}
+      if(s.coord&&s.coord.manual)add('warn',r,`${who}: la coordenada de ${s.cliente} se escribió a mano`);
+      if(s.llegada&&s.entregado&&s.entregado-s.llegada>(S.svcMin||30)*60000)add('warn',r,`${who}: ${dur(s.entregado-s.llegada)} h de servicio en ${s.cliente} (permitido ${S.svcMin||30} min)`)});
+    if(r.kmSalida!=null){const prev=S.routes.filter(x=>x!==r&&x.placa===r.placa&&x.kmEntrada!=null&&(x.finalizado||0)<(r.enRuta||0)).sort((a,b)=>b.finalizado-a.finalizado)[0];
+      if(prev&&r.kmSalida<prev.kmEntrada)add('bad',r,`${who}: KM salida ${fmtKm(r.kmSalida)} es menor que el último KM de entrada de ${r.placa} (${fmtKm(prev.kmEntrada)}, viaje ${prev.id})`)}
+    const ek=estKm(r),k=kmRec(r);if(k!=null&&ek&&k>Math.max(ek*1.3*2,ek*1.3+15))add('warn',r,`${who}: recorrió ${fmtKm(k)} km y se estimaban ≈${fmtKm(ek*1.3)} km`)}
+  return out.sort((a,b)=>(a.lvl==='bad'?0:1)-(b.lvl==='bad'?0:1))}
 function pathKm(pts,start,ret){let d=0,p=start;for(const q of pts){if(p)d+=hav(p,q);p=q}if(ret&&start&&p)d+=hav(p,start);return d}
 function estKm(r){const pts=r.stops.filter(hasC);if(!pts.length)return null;return pathKm(pts,hasC(S.base)?S.base:null,S.ret)}
 
@@ -320,8 +353,18 @@ async function getPos(){
 let gpsWatch=null;
 function trackGps(on){
   if(!navigator.geolocation||!window.isSecureContext)return;
-  if(on&&gpsWatch==null)gpsWatch=navigator.geolocation.watchPosition(p=>{const n=posOf(p);if(!lastPos||Date.now()-lastPos.t>30000||n.acc<=lastPos.acc)lastPos=n},()=>{},{enableHighAccuracy:true,maximumAge:30000,timeout:60000});
+  if(on&&gpsWatch==null)gpsWatch=navigator.geolocation.watchPosition(p=>{const n=posOf(p);if(!lastPos||Date.now()-lastPos.t>30000||n.acc<=lastPos.acc)lastPos=n;onPos(n)},()=>{},{enableHighAccuracy:true,maximumAge:30000,timeout:60000});
   if(!on&&gpsWatch!=null){navigator.geolocation.clearWatch(gpsWatch);gpsWatch=null}}
+/* Identificador de este teléfono: la ruta guarda qué teléfono la inició, y solo ese teléfono manda su ubicación */
+const DEV=(()=>{try{let d=localStorage.getItem('rutasDev');if(!d){d=uid();localStorage.setItem('rutasDev',d)}return d}catch(e){return'x'}})();
+const myRoutes=()=>S.routes.filter(r=>r.status==='En ruta'&&(r.dev?r.dev===DEV:isDriver()));
+/* Con la ruta en curso: la llegada al cliente se marca sola al estar a menos de 150 m,
+   y la ubicación del piloto se comparte con la oficina cada 3 minutos (mapa en vivo) */
+function onPos(p){if(p.acc>150)return;let ch=false;const now=Date.now();
+  for(const r of myRoutes()){
+    for(const s of r.stops)if(s.status==='Pendiente'&&!s.llegada&&hasC(s)&&hav(s,p)<0.15){s.llegada=now;s.llegadaAuto=true;ch=true;toast('Llegada registrada: '+s.cliente)}
+    if(!r.pos||now-r.pos.t>180000||hav(r.pos,p)>0.3){r.pos={lat:p.lat,lng:p.lng,acc:p.acc,t:now};ch=true}}
+  if(ch){save();needRender=true}}
 const freshPos=(ms=120000)=>lastPos&&Date.now()-lastPos.t<ms?lastPos:null;
 /* Solo el teléfono del piloto (el que inicia la ruta o registra entregas) sigue la ubicación; la oficina no */
 const setDriver=on=>{try{on?localStorage.setItem('rutasPiloto','1'):localStorage.removeItem('rutasPiloto')}catch(e){}};
@@ -329,13 +372,58 @@ const isDriver=()=>{try{return localStorage.getItem('rutasPiloto')==='1'}catch(e
 
 /* ============ router ============ */
 let map=null;
+/* ============ usuarios: PIN por piloto y PIN de oficina ============ */
+/* Sin PIN de oficina, la app funciona como antes (todos ven todo). Con PIN, cada piloto entra con su nombre
+   y solo ve sus rutas; la oficina ve todo. El PIN se guarda cifrado (hash), nunca como número. */
+const UKEY='rutasUsuario';let ME=null;try{ME=JSON.parse(localStorage.getItem(UKEY))}catch(e){}
+const pinOn=()=>!!(S.pins&&S.pins.__ofi);
+const logged=()=>!pinOn()||!!(ME&&ME.h&&ME.h===(ME.ofi?S.pins.__ofi:S.pins[ME.name]));
+const isOfi=()=>!pinOn()||!!(ME&&ME.ofi&&logged());
+const meName=()=>pinOn()&&ME&&!ME.ofi?ME.name:null;
+const canSee=r=>{const m=meName();return!m||r.piloto===m||(!r.piloto&&r.status==='Creada')};
+async function hashPin(who,pin){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('primsa|'+norm(who)+'|'+pin));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+function updUser(){const b=$('#userB');if(!b)return;const on=pinOn()&&logged();b.hidden=!on;b.querySelector('span').textContent=on?`${ME.name} · Salir`:'';
+  document.querySelectorAll('nav [data-ofi]').forEach(a=>a.hidden=!isOfi())}
+function viewLogin(){
+  const ps=S.pilots.filter(p=>S.pins[p]);
+  app.innerHTML=`<section class="hero cover"><div class="in"><div class="logo">PRIMSA</div><div class="tagline">MÁS QUE REPUESTOS</div><div class="kicker">RUTAS DE ENTREGA</div><div class="subk">Entra con tu nombre y tu PIN</div></div></section>
+  <form id="lF" class="card" style="max-width:440px;margin:0 auto" autocomplete="off">
+    <label>Usuario<select id="lU">${ps.map(p=>`<option ${ME&&ME.name===p?'selected':''}>${esc(p)}</option>`).join('')}<option value="__ofi" ${ME&&ME.ofi?'selected':''}>Oficina</option></select></label>
+    <label>PIN<input id="lP" type="password" inputmode="numeric" autocomplete="off" maxlength="8" required></label>
+    <p class="err" id="lE"></p><button class="btn" style="width:100%">Entrar</button>
+    <p class="mut" style="font-size:14px;margin-bottom:0">¿No apareces en la lista? Pide a la oficina que te asigne un PIN.</p></form>`;
+  $('#lF').onsubmit=async e=>{e.preventDefault();const u=$('#lU').value,ofi=u==='__ofi',h=await hashPin(ofi?'__ofi':u,$('#lP').value.trim());
+    if(h!==(ofi?S.pins.__ofi:S.pins[u])){$('#lE').textContent='PIN incorrecto';$('#lP').value='';$('#lP').focus();return}
+    ME={name:ofi?'Oficina':u,ofi,h};try{localStorage.setItem(UKEY,JSON.stringify(ME))}catch(x){}
+    toast('Bienvenido, '+ME.name);location.hash=ofi?'tablero':'rutas';go()};
+  setTimeout(()=>$('#lP')?.focus(),50)}
+async function setPin(who){
+  const ofi=who==='__ofi';
+  const p=modal(`<h3>${ofi?'PIN de la oficina':'PIN de '+esc(who)}</h3><p class="mut" style="margin:0">De 4 a 8 números. ${ofi?'Con el PIN de oficina activo, cada piloto entra con su propio PIN.':'Dáselo en persona al piloto.'}</p>
+    <label>PIN nuevo<input id="pn1" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label>
+    <label>Repite el PIN<input id="pn2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label>
+    <p class="err" id="pnE"></p><div class="actions"><button class="btn ghost" data-close="">Cancelar</button><button class="btn" id="pnOk">Guardar PIN</button></div>`);
+  let h=null;$('#pnOk').onclick=async()=>{const a=$('#pn1').value.trim(),b=$('#pn2').value.trim();
+    if(!/^\d{4,8}$/.test(a)){$('#pnE').textContent='El PIN debe tener de 4 a 8 números';return}
+    if(a!==b){$('#pnE').textContent='Los PIN no coinciden';return}
+    h=await hashPin(who,a);done('ok')};
+  if(await p!=='ok')return;
+  S.pins=S.pins||{};S.pins[who]=h;
+  if(ofi){ME={name:'Oficina',ofi:true,h};try{localStorage.setItem(UKEY,JSON.stringify(ME))}catch(x){}} // este equipo queda como oficina
+  save();toast('PIN guardado');updUser();viewSettings()}
+$('#userB').onclick=async()=>{if(await ask('Cerrar sesión',`Saldrás como ${ME?.name}. Para volver a entrar se pide el PIN.`,'Salir')){ME={name:ME?.name,ofi:ME?.ofi};try{localStorage.setItem(UKEY,JSON.stringify(ME))}catch(e){}go()}};
+
 function go(){
-  const h=location.hash.slice(1)||'rutas';
+  const h=location.hash.slice(1)||(isOfi()&&pinOn()?'tablero':'rutas');
+  updUser();
+  if(!logged()){document.querySelectorAll('nav a').forEach(a=>a.classList.remove('on'));if(map){map.remove();map=null}viewLogin();return}
+  if(!isOfi()&&(h==='ajustes'||h==='tablero')){location.hash='rutas';return}
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',h===a.dataset.v||(h.startsWith('ruta-')&&a.dataset.v==='rutas')));
   if(map){map.remove();map=null}
   trackGps(isDriver()&&S.routes.some(x=>x.status==='En ruta'));
   if(h.startsWith('ruta-'))viewRoute(h.slice(5));
   else if(h==='reporte')viewReport();
+  else if(h==='tablero')viewBoard();
   else if(h==='ajustes')viewSettings();
   else viewList();
 }
@@ -346,8 +434,8 @@ const statusCls=s=>'b-'+norm(s).toLowerCase().replace(/\s/g,'');
 /* ============ vista: lista ============ */
 let qList='';
 function viewList(){
-  const t=todayStr(),hoy=S.routes.filter(r=>r.fecha===t);
-  const rs=[...S.routes].sort((a,b)=>(b.fecha+b.id).localeCompare(a.fecha+a.id)).filter(r=>!qList||norm(r.id+' '+r.placa+' '+r.piloto+' '+r.stops.map(s=>s.cliente+' '+s.docs.map(d=>d.doc).join(' ')).join(' ')).includes(norm(qList)));
+  const t=todayStr(),mine=S.routes.filter(canSee),hoy=mine.filter(r=>r.fecha===t);
+  const rs=[...mine].sort((a,b)=>(b.fecha+b.id).localeCompare(a.fecha+a.id)).filter(r=>!qList||norm(r.id+' '+r.placa+' '+r.piloto+' '+r.stops.map(s=>s.cliente+' '+s.docs.map(d=>d.doc).join(' ')).join(' ')).includes(norm(qList)));
   app.innerHTML=`<section class="hero cover"><div class="in">
     <div class="logo">PRIMSA</div>
     <div class="tagline">MÁS QUE REPUESTOS</div>
@@ -383,7 +471,8 @@ function viewList(){
 
 /* ============ vista: ruta ============ */
 function viewRoute(id){
-  const r=R(id);if(!r){app.innerHTML='<p>Ruta no encontrada. <a href="#rutas">Volver</a></p>';return}
+  const r=R(id);if(!r||!canSee(r)){app.innerHTML=`<p>${r?'Esta ruta es de otro piloto.':'Ruta no encontrada.'} <a href="#rutas">Volver</a></p>`;return}
+  const canDel=r.status==='Creada'?(isOfi()||!r.piloto||r.piloto===meName()):isOfi();
   const sp=scanProg(r),ek=estKm(r),cre=r.status==='Creada',enr=r.status==='En ruta',fin=r.status==='Finalizada';
   const nextId=enr?(r.stops.find(s=>s.status==='Pendiente')||{}).id:null;
   const veh=S.vehicles||[];
@@ -398,12 +487,13 @@ function viewRoute(id){
       <div class="kpi"><div class="num">${kmRec(r)!=null?fmtKm(kmRec(r)):(ek!=null?'≈'+fmtKm(ek*1.3):'—')}</div><small>${kmRec(r)!=null?'km recorridos':'km estimados'}</small></div>
       <div class="kpi"><div class="num" ${enr?`data-since="${r.enRuta}"`:''}>${r.enRuta?dur(tRuta(r)):(ek!=null?'≈'+dur(ek*1.3/(S.speed||30)*3600000):'—')}</div><small>${r.enRuta?(fin?'tiempo total en ruta':'tiempo en ruta (en curso)'):'manejo estimado'}</small></div>
       ${r.enRuta?`<div class="kpi"><div class="num">${doneStops(r)}/${r.stops.length}</div><small>clientes atendidos</small></div>`:''}
+      ${galRoute(r)!=null?`<div class="kpi"><div class="num" style="font-size:clamp(20px,3.6vw,30px)">${fmtMoney(costRoute(r))}</div><small>combustible · ${fmtGal(galRoute(r))} gal a ${rendOf(r)} km/gal</small></div>`:''}
     </div>
     <div class="row" style="margin-top:14px">
       ${cre?`<button class="btn" data-act="optimize" ${r.stops.filter(hasC).length<2?'disabled':''}>Optimizar ruta</button>`:''}
       <a class="btn ghost" id="gmRoute" href="#" target="_blank" rel="noopener">Ruta en Google Maps</a>
       <button class="btn ghost" data-act="export-route">Exportar ruta${fin?' con evidencias':''}</button>
-      ${cre?`<button class="btn danger" data-act="del-route">Eliminar</button>`:''}
+      ${canDel?`<button class="btn danger" data-act="del-route">Eliminar</button>`:''}
     </div>
     ${cre&&ek!=null?`<p class="mut" style="font-size:13px;margin:8px 0 0">Estimado: distancia en línea recta × 1.3 a ${S.speed||30} km/h${hasC(S.base)?', saliendo de '+esc(S.base.name||'la bodega')+(S.ret?' y regresando':''):'. Configura la bodega en Ajustes para optimizar desde el punto de salida'}.</p>`:''}
   </div></section>
@@ -420,7 +510,7 @@ function viewRoute(id){
     <div class="step ${cre?'act':'done'}"><h3><span>2</span>Placa e inicio de ruta</h3>
       ${cre?`<div class="grid">
         <label>Placa<select id="rPlaca"><option value="">Elegir placa…</option>${['PANEL','PICKUP','CAMION','MOTO',...new Set(veh.map(v=>norm(v.tipo)))].filter((t,i,a)=>a.indexOf(t)===i).map(t=>{const vs=veh.filter(v=>norm(v.tipo)===t);return vs.length?`<optgroup label="${esc(t)}">${vs.map(v=>`<option value="${esc(v.placa)}" ${v.placa===r.placa?'selected':''}>${esc(v.placa)} · ${esc(v.tipo)}</option>`).join('')}</optgroup>`:''}).join('')}</select></label>
-        <label>Piloto<select id="rPiloto"><option value="">Elegir piloto…</option>${[...S.pilots,...(r.piloto&&!S.pilots.includes(r.piloto)?[r.piloto]:[])].map(p=>`<option ${p===r.piloto?'selected':''}>${esc(p)}</option>`).join('')}</select></label>
+        <label>Piloto<select id="rPiloto" ${meName()?'disabled':''}><option value="">Elegir piloto…</option>${meName()?`<option selected>${esc(meName())}</option>`:[...S.pilots,...(r.piloto&&!S.pilots.includes(r.piloto)?[r.piloto]:[])].map(p=>`<option ${p===r.piloto?'selected':''}>${esc(p)}</option>`).join('')}</select></label>
         <label>Fecha<input id="rFecha" type="date" value="${esc(r.fecha)}"></label>
       </div>
       <button class="btn mint" style="margin-top:10px;width:100%" data-act="start" ${r.stops.length?'':'disabled'}>Iniciar ruta · KM salida</button>`
@@ -435,6 +525,7 @@ function viewRoute(id){
     </div>
   </div>
 
+  ${r.enRuta?timeline(r):''}
   <div id="map"></div>
 
   <h2>Clientes y documentos ${cre?'<span class="mut" style="font-size:15px;font-weight:400">· orden de visita</span>':''}</h2>
@@ -449,6 +540,8 @@ function viewRoute(id){
     $('#rFecha').onchange=e=>{cur().fecha=e.target.value||todayStr();save()};
     const si=$('#scanIn');si.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();scanCode(r,si.value);si.value=''}};
     wireAddForm(r);
+    // el lector de texto se prepara mientras se arma la ruta: al abrir la cámara ya está listo
+    (window.requestIdleCallback||setTimeout)(()=>loadOcr().catch(()=>{}),{timeout:3000});
   }
   // Google Maps con paradas pendientes en orden
   const pts=r.stops.filter(s=>hasC(s)&&(!enr||s.status==='Pendiente'));
@@ -459,13 +552,35 @@ function viewRoute(id){
   else gm.style.display='none';
   drawMap(r);
 }
+/* Seguimiento: horas de salida, llegada, entrega y fin, en orden */
+function timeline(r){
+  const ev=[[r.enRuta,'Salida a ruta',`${esc(r.placa)} · KM ${fmtKm(r.kmSalida)}`,'go']];
+  r.stops.forEach((s,i)=>{if(s.llegada)ev.push([s.llegada,`Llegada · ${i+1}. ${esc(s.cliente)}`,s.llegadaAuto?'marcada por GPS':'','arr']);
+    if(s.entregado)ev.push([s.entregado,`${s.status==='Entregado'?'Entregado':'No entregado'} · ${i+1}. ${esc(s.cliente)}`,
+      [s.recibe?'recibe '+esc(s.recibe):'',s.motivo?esc(s.motivo):'',s.llegada?'servicio '+dur(s.entregado-s.llegada):''].filter(Boolean).join(' · '),s.status==='Entregado'?'ok':'no'])});
+  if(r.finalizado)ev.push([r.finalizado,'Ruta finalizada',`KM ${fmtKm(r.kmEntrada)} · ${fmtKm(kmRec(r))} km en ${dur(tRuta(r))} h`,'fin']);
+  ev.sort((a,b)=>a[0]-b[0]);
+  const pos=r.status==='En ruta'&&r.pos?`<p class="mut" style="font-size:14px;margin:8px 0 0">Última ubicación del piloto: ${fmtT(r.pos.t)} (${ago(r.pos.t)})</p>`:'';
+  return `<details class="card" open><summary><b>Seguimiento de horas</b></summary><ol class="tl">${ev.map(([t,a,b,c])=>`<li class="${c}"><b>${fmtT(t)}</b> ${a}${b?`<div class="mut">${b}</div>`:''}</li>`).join('')}</ol>${pos}</details>`}
+const ago=t=>{const m=Math.round((Date.now()-t)/60000);return m<1?'ahora':m<60?`hace ${m} min`:`hace ${Math.floor(m/60)} h ${m%60} min`};
+/* WhatsApp: números de Guatemala de 8 dígitos llevan el 502 */
+const waNum=t=>{let d=String(t||'').replace(/\D/g,'');if(d.length===8)d='502'+d;return d.length>=10?d:''};
+const waUrl=(t,msg)=>`https://wa.me/${waNum(t)}?text=${encodeURIComponent(msg)}`;
+const cliOf=s=>findClient(s.codigo,s.cliente)||{};
+/* Horario de recepción del cliente ("08:00"–"12:00"); fuera de horario se marca en rojo */
+const hmNow=()=>{const d=new Date();return pad(d.getHours())+':'+pad(d.getMinutes())};
+const fueraHorario=(c,t=hmNow())=>!!(c.hIni&&c.hFin&&(t<c.hIni||t>c.hFin));
 function stopCard(r,s,i,cre,enr,isNext,sp){
   const st=s.status,cls=st==='Entregado'?'s-entregado':st==='No entregado'?'s-noentregado':isNext?'next':'';
   const g=s.docs.flatMap(d=>splitG(d.guias));const gs=g.filter(x=>r.scan[codeKey(x)]).length;
-  const ed=cre||(enr&&st==='Pendiente'),muni=byCode(s.codigo)?.muni;
+  const ed=cre||(enr&&st==='Pendiente'),c=cliOf(s),muni=c.muni,hoy=r.fecha===todayStr();
+  const doc=s.docs.map(d=>d.doc).join(', '),tel=waNum(c.tel);
+  const msgVa=`Buen día, le saluda ${r.piloto||'el piloto'} de PRIMSA. Su pedido (Doc ${doc}) va en camino. ¡Gracias por su preferencia!`;
+  const msgOk=`Buen día, su pedido de PRIMSA (Doc ${doc}) fue entregado${s.recibe?' a '+s.recibe:''} a las ${fmtT(s.entregado)}. ¡Gracias por su compra!`;
   return `<div class="stop ${cls}"><div class="top">
     <div class="n">${i+1}</div>
     <div class="t"><b>${esc(s.cliente)}</b>${s.codigo?` <span class="badge">${esc(s.codigo)}</span>`:''}
+      ${c.hIni&&c.hFin?` <span class="badge ${st==='Pendiente'&&hoy&&fueraHorario(c)?'b-noentregado':''}" title="Horario de recepción">Recibe ${esc(c.hIni)}–${esc(c.hFin)}</span>`:''}
       <div class="mut" style="font-size:14px">${muni?esc(titleCase(muni))+' · ':''}${s.docs.length} doc. · <b style="color:var(--ink)">${paqStop(s)} paquetes</b>${totStop(s)?` · <b style="color:var(--ink)">peso ${fmtQ(totStop(s))}</b>`:''}${g.length?` · guías ${gs}/${g.length}`:''}${hasC(s)?'':' · <span class="over">sin coordenadas</span>'}</div>
     </div>
     <span class="badge ${statusCls(st)}">${esc(isNext?'Siguiente':st)}</span>
@@ -483,6 +598,12 @@ function stopCard(r,s,i,cre,enr,isNext,sp){
       <button class="btn mint sm" data-act="deliver" data-s="${s.id}">Entregar</button>
       <button class="btn danger sm" data-act="fail" data-s="${s.id}">No entregado</button>`:''}
     ${st!=='Pendiente'?`<button class="btn ghost sm" data-act="evid" data-s="${s.id}">Ver evidencia</button>`:''}
+    ${tel&&enr&&st==='Pendiente'?`<a class="btn ghost sm" href="${waUrl(tel,msgVa)}" target="_blank" rel="noopener">Avisar por WhatsApp</a>`:''}
+    ${tel&&st==='Entregado'?`<a class="btn ghost sm" href="${waUrl(tel,msgOk)}" target="_blank" rel="noopener">Confirmar por WhatsApp</a>`:''}
+    ${tel&&enr&&st==='Pendiente'?`<a class="btn ghost sm" href="tel:+${tel}">Llamar</a>`:''}
+    ${st==='No entregado'&&!s.reprog?`<button class="btn sm" data-act="reprog" data-s="${s.id}">Reprogramar</button>`:''}
+    ${s.reprog?`<a class="mut" style="font-size:14px" href="#ruta-${esc(s.reprog)}">Reprogramado en ${esc(s.reprog)}</a>`:''}
+    <button class="link" data-act="hist" data-s="${s.id}">Historial</button>
     ${enr&&st!=='Pendiente'?`<button class="link" data-act="undo" data-s="${s.id}">Deshacer</button>`:''}
   </div></div>`;
 }
@@ -625,10 +746,10 @@ async function compress(file,label){const url=URL.createObjectURL(file);try{
   x.fillStyle='rgba(0,0,0,.55)';x.fillRect(0,c.height-fs*1.8,c.width,fs*1.8);x.fillStyle='#fff';x.fillText(txt,fs*.6,c.height-fs*.6);
   return c.toDataURL('image/jpeg',.72)}finally{URL.revokeObjectURL(url)}}
 async function deliver(r,s){
-  const fotos=[];let coord=null;
+  const fotos=[];let coord=null;const t0=Date.now(); // si no marcó "Llegué", la llegada es cuando abrió la entrega
   const p=modal(`<h3>Entregar a ${esc(s.cliente)}</h3>
     <p class="mut" style="margin:0">${paqStop(s)} paquetes · Docs ${esc(s.docs.map(d=>d.doc).join(', '))}</p>
-    <label>Recibe (nombre)<input id="dRec" autocomplete="off"></label>
+    <label>Nombre de quien recibe<input id="dRec" autocomplete="off" value="${esc(s.recibe||'')}"></label>
     <div class="lbl">Fotos de evidencia</div>
     <div class="thumbs" id="dTh"></div>
     <label class="btn ghost" style="color:var(--ink)">Tomar o subir foto<input id="dFoto" type="file" accept="image/*" capture="environment" multiple hidden></label>
@@ -663,12 +784,14 @@ async function deliver(r,s){
   $('#dOk').onclick=async()=>{const err=$('#dErr');
     if(!coord&&!denied){err.textContent='';$('#dOk').disabled=true;$('#dOk').textContent='Obteniendo ubicación…';await gps();$('#dOk').disabled=false;$('#dOk').textContent='Confirmar entrega'}
     const man=$('#dCoordM').value.trim();const c=coord||(man?parseCoord(man):null);
+    if(!$('#dRec').value.trim()){err.textContent='Escribe el nombre de quien recibe';$('#dRec').focus();return}
     if(!fotos.length){err.textContent='Agrega al menos una foto';return}
     if(!sig.has()){err.textContent='Falta la firma de quien recibe';return}
     if(!c){err.textContent=man?'La coordenada escrita no es válida':'No se pudo obtener la ubicación. Revisa que esté encendida y pulsa “Capturar de nuevo”, o escríbela a mano.';$('#dManD').open=true;return}
     $('#dOk').disabled=true;err.textContent='';
     try{const keys=[];for(let i=0;i<fotos.length;i++){const k=`${r.id}/${s.id}/f${i}`;await evPut(k,fotos[i]);keys.push(k)}
       const sk=`${r.id}/${s.id}/sig`;await evPut(sk,sig.data());
+      if(!s.llegada)s.llegada=t0;
       Object.assign(s,{status:'Entregado',entregado:Date.now(),fotos:keys,firma:sk,coord:{lat:c.lat,lng:c.lng,acc:c.acc??null,manual:!coord},recibe:$('#dRec').value.trim(),obs:$('#dObs').value.trim()});
       // cliente nuevo sin coordenadas: se guarda el punto de entrega para las próximas rutas
       if(!hasC(s)&&coord){const k=findClient(s.codigo,s.cliente);if(!k||k.lat==null)rememberClient(s.cliente,c.lat,c.lng,s.codigo)}
@@ -677,7 +800,7 @@ async function deliver(r,s){
     if(r.stops.every(x=>x.status!=='Pendiente'))setTimeout(()=>toast('Todos los clientes atendidos: finaliza la ruta'),2700)}
 }
 async function fail(r,s){
-  let coord=null;getPos().then(c=>coord=c).catch(()=>{});
+  let coord=null;const t0=Date.now();getPos().then(c=>coord=c).catch(()=>{});
   const p=modal(`<h3>No entregado · ${esc(s.cliente)}</h3>
     <label>Motivo<select id="fMot"><option>Cliente cerrado</option><option>No se encontró la dirección</option><option>Cliente rechazó el pedido</option><option>Falta de pago</option><option>Otro</option></select></label>
     <label>Detalle<textarea id="fObs" rows="2"></textarea></label>
@@ -685,6 +808,7 @@ async function fail(r,s){
     <div class="actions"><button class="btn ghost" data-close="">Cancelar</button><button class="btn danger" id="fOk">Registrar</button></div>`);
   let foto=null;$('#fFoto').onchange=async e=>{const f=e.target.files[0];if(f){foto=await compress(f,`${r.id} · ${s.cliente}`);$('#fTh').innerHTML=`<div><img src="${foto}" alt="Foto"></div>`}};
   $('#fOk').onclick=async()=>{const keys=[];if(foto){const k=`${r.id}/${s.id}/f0`;await evPut(k,foto);keys.push(k)}
+    if(!s.llegada)s.llegada=t0;
     Object.assign(s,{status:'No entregado',entregado:Date.now(),motivo:$('#fMot').value,obs:$('#fObs').value.trim(),fotos:keys,coord:coord?{lat:coord.lat,lng:coord.lng,acc:coord.acc}:null});save();done('ok')};
   if(await p==='ok'){toast('Registrado como no entregado');viewRoute(r.id)}
 }
@@ -778,6 +902,16 @@ async function ocrRead(canvas,thorough){
   const a=await run('11');if(!thorough)return a;
   // en foto se lee también por bloques y se combinan; en empate gana la lectura dispersa (psm 11), que confunde menos ":" con "7"
   return mergeVotes([a,await run('3')])}
+/* Recorta del video solo lo que está dentro del recuadro verde (lo que ve el piloto en pantalla), con un pequeño margen */
+function aimCrop(V,vw,vh){
+  const b=V.getBoundingClientRect();
+  if(b.width<20||b.height<20){const c=document.createElement('canvas');c.width=vw;c.height=vh;c.getContext('2d').drawImage(V,0,0);return c} // video oculto: cuadro completo
+  const sc=Math.max(b.width/vw,b.height/vh); // el video se muestra recortado (cover)
+  const visW=b.width/sc,visH=b.height/sc,x0=(vw-visW)/2,y0=(vh-visH)/2;
+  const mx=.04,my=.07; // el recuadro es inset 10% 7%; se deja un poco de margen
+  const sx=Math.max(0,x0+visW*mx),sy=Math.max(0,y0+visH*my),sw=Math.min(vw-sx,visW*(1-2*mx)),sh=Math.min(vh-sy,visH*(1-2*my));
+  const c=document.createElement('canvas');c.width=Math.round(sw);c.height=Math.round(sh);
+  c.getContext('2d').drawImage(V,sx,sy,sw,sh,0,0,c.width,c.height);return c}
 let rotPref=0;try{rotPref=[0,90,270].includes(+localStorage.getItem('rutasRot'))?+localStorage.getItem('rutasRot'):0}catch(e){}
 /* Junta varias lecturas: por cada dato gana el valor más repetido (en No. Doc se prefieren 7 dígitos) */
 function mergeVotes(list){
@@ -864,24 +998,32 @@ async function ocrScanner(r){
     if(!manual&&(res.score<2||!(res.doc||res.guia)))return; // lectura automática: espera algo claro
     if(!manual&&!res.guia&&res.doc&&r.stops.some(s=>s.docs.some(d=>String(d.doc)===res.doc))){if(lastMsg!==res.doc)setSt(`Doc ${esc(res.doc)} ya está en la ruta.`);lastMsg=res.doc;return}
     fill(res)};
-  let votes=[];
+  let votes=[],liveIdx=0;
+  /* Lectura segura: No. Doc de 7 dígitos y cliente confirmado por la base. Con eso no hace falta esperar otra lectura. */
+  const strong=b=>!!(b&&b.doc&&String(b.doc).length===7&&(byCode(b.codigo)||byName(b.dest)?.cat));
   const readFrom=async(src,w,h,manual,tryRot)=>{
     if(reading)return;reading=true;bar.style.width='0';
     try{
       const bc=await barcodeRead(src); // el código de barras de la etiqueta da la guía exacta (Chrome en Android)
       if(bc&&guiasRoute(r).some(x=>x.k===codeKey(bc))){handle({guia:bc,score:1},manual);return} // ya está: solo se marca
       if(manual)setSt('Leyendo texto…');
-      /* La etiqueta puede estar de lado: se prueba primero la posición que funcionó la última vez y luego las otras */
-      const rots=[rotPref,...[0,90,270].filter(x=>x!==rotPref)];let best=null,bestRot=rotPref;
-      for(const rot of rots){if(manual&&best)setSt(`Probando la imagen girada ${rot}°…`);
-        const r2=await ocrRead(prepCanvas(src,w,h,rot),manual);if(!best||r2.score>best.score){best=r2;bestRot=rot}
-        if(best.score>=4||(best.doc&&byCode(best.codigo))||!alive)break}
-      if(best.score>=3&&bestRot!==rotPref){rotPref=bestRot;try{localStorage.setItem('rutasRot',rotPref)}catch(e){}}
+      let best=null,bestRot=rotPref;
+      if(!manual){ // en vivo: solo el recuadro verde, más pequeño y una sola posición por lectura (rápido)
+        const crop=aimCrop(src,w,h),rots=[rotPref,...[0,90,270].filter(x=>x!==rotPref)],rot=rots[liveIdx%3];
+        best=await ocrRead(prepCanvas(crop,crop.width,crop.height,rot,1500),false);bestRot=rot;
+        if(best.score<2)liveIdx++; // nada claro: la próxima lectura prueba la etiqueta girada
+      }else{
+        /* La etiqueta puede estar de lado: se prueba primero la posición que funcionó la última vez y luego las otras */
+        const rots=[rotPref,...[0,90,270].filter(x=>x!==rotPref)];
+        for(const rot of rots){if(best)setSt(`Probando la imagen girada ${rot}°…`);
+          const r2=await ocrRead(prepCanvas(src,w,h,rot),!strong(best));if(!best||r2.score>best.score){best=r2;bestRot=rot}
+          if(best.score>=4||strong(best)||(best.doc&&byCode(best.codigo))||!alive)break}}
+      if(best.score>=3&&bestRot!==rotPref){rotPref=bestRot;liveIdx=0;try{localStorage.setItem('rutasRot',rotPref)}catch(e){}}
       if(bc){if(!best.guia)best.score++;best.guia=bc}
-      if(!manual){ // en vivo se juntan varias lecturas y se toma el valor que más se repite en cada dato
+      if(!manual){ // en vivo: si la lectura es segura se usa de una vez; si no, se juntan 2 lecturas y gana el valor más repetido
         if(best.score>=2)votes.push(best);
-        if(votes.length<2&&best.score<5)return;
-        best=mergeVotes(votes);votes=[]}
+        if(!strong(best)&&votes.length<2&&best.score<5)return;
+        best=votes.length>1?mergeVotes(votes):best;votes=[]}
       // "G17363" leído como "GL7363" no es una guía: es el mismo código de cliente
       if(best.guia&&best.guia!==bc&&/^G1/.test(best.codigo||'')&&best.guia==='GL'+best.codigo.slice(2))best.guia=null;
       if(alive)handle(best,manual)}
@@ -889,9 +1031,9 @@ async function ocrScanner(r){
     finally{reading=false;bar.style.width='0'}};
   const tick=async()=>{if(!alive)return;
     if($('#oAuto').checked&&!found&&!reading&&V.readyState>=2&&V.videoWidth)await readFrom(V,V.videoWidth,V.videoHeight,false,false);
-    if(alive)setTimeout(tick,500)};
-  setTimeout(tick,800);
-  $('#oCap').onclick=()=>{if(V.readyState>=2&&V.videoWidth){found=null;readFrom(V,V.videoWidth,V.videoHeight,true,true)}else setSt('La cámara en vivo no está lista. Usa “Tomar foto”.','over')};
+    if(alive)setTimeout(tick,200)};
+  setTimeout(tick,500);
+  $('#oCap').onclick=()=>{if(V.readyState>=2&&V.videoWidth){found=null;const c=aimCrop(V,V.videoWidth,V.videoHeight);readFrom(c,c.width,c.height,true,true)}else setSt('La cámara en vivo no está lista. Usa “Tomar foto”.','over')};
   $('#oFile').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
     const url=URL.createObjectURL(f);try{const img=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=url});found=null;setSt('Leyendo foto…');await readFrom(img,img.naturalWidth,img.naturalHeight,true,true)}
     catch(x){setSt('No se pudo abrir la foto','over')}finally{URL.revokeObjectURL(url)}};
@@ -940,9 +1082,10 @@ app.addEventListener('click',async e=>{
   if(b.tagName==='BUTTON'&&b.form==null)e.preventDefault();
   switch(act){
   case 'new-route':{b.disabled=true;const id=await newRouteId();S.routes=S.routes.filter(x=>x.id!==id);
-    S.routes.push({id,fecha:todayStr(),placa:'',tipo:'',piloto:'',status:'Creada',scan:{},stops:[]});save();location.hash='ruta-'+id;break}
+    S.routes.push({id,fecha:todayStr(),placa:'',tipo:'',piloto:meName()||'',status:'Creada',scan:{},stops:[]});save();location.hash='ruta-'+id;break}
   case 'import':$('#importFile').click();break;
-  case 'del-route':if(await ask('Eliminar ruta',`Se eliminará el viaje ${r.id} con sus documentos.`,'Eliminar',1)){S.routes=S.routes.filter(x=>x!==r);delete snap[r.id];if(r.upd)S.deleted.push({id:r.id,upd:Date.now()});save();schedulePush();location.hash='rutas'}break;
+  case 'del-route':if(r.status!=='Creada'&&!isOfi()){toast('Solo la oficina puede eliminar una ruta iniciada o finalizada',1);break}
+    if(await ask('Eliminar ruta',`Se eliminará el viaje ${r.id} (${r.status}) con sus documentos${r.status==='Creada'?'':' y su registro de entregas. Desaparecerá también de la hoja de Google'}.`,'Eliminar',1)){S.routes=S.routes.filter(x=>x!==r);delete snap[r.id];if(r.upd)S.deleted.push({id:r.id,upd:Date.now()});save();schedulePush();location.hash='rutas'}break;
   case 'optimize':{const before=estKm(r);r.stops=optimizeOrder(r.stops,hasC(S.base)?S.base:null,S.ret);r.optimized=true;save();const after=estKm(r);
     toast(`Ruta optimizada: ${fmtKm(after*1.3)} km estimados${before&&before-after>0.05?` (ahorro ≈ ${fmtKm((before-after)*1.3)} km)`:''}`);viewRoute(r.id);break}
   case 'up':case 'down':{const i=r.stops.indexOf(s),j=act==='up'?i-1:i+1;[r.stops[i],r.stops[j]]=[r.stops[j],r.stops[i]];save();viewRoute(r.id);break}
@@ -964,6 +1107,7 @@ app.addEventListener('click',async e=>{
     const pv=$('#rPlaca')?.value,iv=$('#rPiloto')?.value?.trim();
     if(pv&&pv!==r.placa){const v=(S.vehicles||[]).find(x=>x.placa===pv);r.placa=pv;if(v)r.tipo=v.tipo}
     if(iv&&iv!==r.piloto)r.piloto=iv;
+    if(meName())r.piloto=meName();
     if(!r.placa){toast('Elige la placa del vehículo',1);$('#rPlaca').focus();break}
     if(!r.piloto){toast('Elige el piloto',1);$('#rPiloto').focus();break}
     const sp=scanProg(r);if(sp.t&&sp.n<sp.t&&!await ask('Faltan guías por escanear',`Escaneaste ${sp.n} de ${sp.t} guías. ¿Iniciar la ruta de todos modos?`,'Iniciar'))break;
@@ -971,11 +1115,21 @@ app.addEventListener('click',async e=>{
     const last=S.routes.filter(x=>x.placa===r.placa&&x.kmEntrada!=null).sort((a,b)=>b.finalizado-a.finalizado)[0];
     const km=await askKm(`Iniciar ruta ${r.id}`,`KM salida · ${r.placa}`,null,last?`Último KM de entrada registrado para ${r.placa}: ${fmtKm(last.kmEntrada)}`:'');
     if(km==null)break;
-    r.kmSalida=km;r.enRuta=Date.now();r.status='En ruta';delete r.demo;save();setDriver(true);toast('Ruta iniciada');viewRoute(r.id);break}
+    r.kmSalida=km;r.enRuta=Date.now();r.status='En ruta';r.dev=DEV;delete r.demo;save();setDriver(true);trackGps(true);toast('Ruta iniciada');viewRoute(r.id);break}
   case 'arrive':s.llegada=Date.now();save();setDriver(true);toast('Llegada registrada');viewRoute(r.id);break;
   case 'deliver':deliver(r,s);break;
   case 'fail':fail(r,s);break;
   case 'evid':evidence(r,s);break;
+  case 'hist':clientHistory(s.codigo,s.cliente);break;
+  case 'reprog':{ // los documentos no entregados pasan a otra ruta (una creada o una nueva)
+    const opts=S.routes.filter(x=>x.status==='Creada'&&x!==r&&canSee(x));
+    const p=modal(`<h3>Reprogramar · ${esc(s.cliente)}</h3><p class="mut" style="margin:0">${s.docs.length} documento(s) · ${paqStop(s)} paquetes${s.motivo?' · motivo: '+esc(s.motivo):''}</p>
+      <label>Pasar a la ruta<select id="rpT"><option value="">Nueva ruta</option>${opts.map(x=>`<option value="${esc(x.id)}">${esc(x.id)} · ${fmtDate(x.fecha)} · ${esc(x.piloto||'sin piloto')}</option>`).join('')}</select></label>
+      <div class="actions"><button class="btn ghost" data-close="">Cancelar</button><button class="btn" data-close="ok">Reprogramar</button></div>`);
+    if(await p!=='ok')break;const tid=$('#rpT')?.value;let t=tid&&R(tid);
+    if(!t){const id=await newRouteId();t={id,fecha:todayStr(),placa:'',tipo:'',piloto:meName()||'',status:'Creada',scan:{},stops:[]};S.routes.push(t)}
+    s.docs.forEach(d=>addDoc(t,{cliente:s.cliente,codigo:s.codigo,lat:s.lat,lng:s.lng,doc:d.doc,guias:d.guias,paq:d.paq,total:d.total}));
+    s.reprog=t.id;save();toast(`Reprogramado en ${t.id}`);location.hash='ruta-'+t.id;break}
   case 'undo':if(await ask('Deshacer registro',`${s.cliente} volverá a quedar pendiente y se borrará su evidencia.`,'Deshacer',1)){
     for(const k of[...(s.fotos||[]),s.firma].filter(Boolean))evDel(k).catch(()=>{});
     ['entregado','fotos','firma','coord','recibe','obs','motivo','ev'].forEach(k=>delete s[k]);s.status='Pendiente';save();viewRoute(r.id)}break;
@@ -988,12 +1142,60 @@ app.addEventListener('click',async e=>{
   }
 });
 
+/* ============ vista: tablero de la oficina ============ */
+function viewBoard(){
+  const t=todayStr(),hoy=S.routes.filter(r=>r.fecha===t),enr=S.routes.filter(r=>r.status==='En ruta');
+  const vis=[...new Set([...hoy,...enr])],st=vis.flatMap(r=>r.stops);
+  const al=alertsFor(vis),cost=hoy.reduce((a,r)=>a+(costRoute(r)||0),0);
+  app.innerHTML=`<section class="hero"><div class="in"><h1>Tablero del día</h1><p class="mut" style="margin:4px 0 0">${fmtDate(t)} · se actualiza solo cada 30 segundos</p>
+    <div class="kpis">
+      <div class="kpi"><div class="num">${hoy.length}</div><small>rutas hoy</small></div>
+      <div class="kpi"><div class="num">${enr.length}</div><small>pilotos en ruta</small></div>
+      <div class="kpi"><div class="num">${st.filter(s=>s.status==='Entregado').length}/${st.length}</div><small>clientes entregados</small></div>
+      <div class="kpi"><div class="num">${st.filter(s=>s.status==='Pendiente').length}</div><small>pendientes</small></div>
+      <div class="kpi"><div class="num">${st.filter(s=>s.status==='No entregado').length}</div><small>no entregados</small></div>
+      <div class="kpi"><div class="num">${fmtKm(hoy.reduce((a,r)=>a+(kmRec(r)||0),0))}</div><small>km recorridos</small></div>
+      <div class="kpi"><div class="num" style="font-size:clamp(20px,3.6vw,30px)">${fmtMoney(cost)}</div><small>combustible (rutas finalizadas)</small></div>
+    </div></div></section>
+  <h2>Alertas · ${al.length}</h2>
+  ${al.map(a=>`<a class="alert ${a.lvl==='bad'?'':'warn'}" href="#ruta-${esc(a.r.id)}" style="display:block;color:inherit;text-decoration:none">${esc(a.msg)}</a>`).join('')||'<p class="mut">Sin alertas por ahora.</p>'}
+  <h2>Mapa en vivo</h2>
+  <p class="mut" style="margin-top:-6px;font-size:14px">Naranja: última ubicación de cada piloto (se envía cada 3 minutos mientras tiene la app abierta). Números: clientes pendientes.</p>
+  <div id="map"></div>
+  <h2>Rutas en curso · ${enr.length}</h2>
+  <div class="scroll"><table><thead><tr><th>Viaje</th><th>Piloto</th><th>Placa</th><th>Avance</th><th>Siguiente cliente</th><th>Salió</th><th>Tiempo</th><th>Última ubicación</th></tr></thead><tbody>
+  ${enr.map(r=>{const nx=r.stops.find(s=>s.status==='Pendiente');return `<tr><td><a href="#ruta-${esc(r.id)}">${esc(r.id)}</a></td><td>${esc(r.piloto)}</td><td>${esc(r.placa)}</td><td>${doneStops(r)}/${r.stops.length}</td><td>${nx?esc(nx.cliente)+(nx.llegada?' <span class="badge">llegó '+fmtT(nx.llegada)+'</span>':''):'—'}</td><td>${fmtT(r.enRuta)}</td><td>${dur(tRuta(r))} h</td><td>${r.pos?ago(r.pos.t):'—'}</td></tr>`}).join('')||'<tr><td colspan="8" class="mut">No hay rutas en curso.</td></tr>'}
+  </tbody></table></div>
+  <h2>Hoy por piloto</h2>
+  ${perfTable(hoy)}`;
+  const el=$('#map');
+  if(!window.L){el.innerHTML='<p class="mut" style="padding:16px">El mapa necesita conexión a internet.</p>';el.style.height='auto';return}
+  map=L.map(el,{scrollWheelZoom:false});
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+  const ll=[];
+  if(hasC(S.base)){const b=[S.base.lat,S.base.lng];ll.push(b);L.marker(b,{icon:L.divIcon({className:'pin base',html:'B',iconSize:[30,30]})}).addTo(map).bindPopup(esc(S.base.name||'Bodega'))}
+  enr.forEach(r=>{r.stops.forEach((s,i)=>{if(s.status!=='Pendiente'||!hasC(s))return;const p=[s.lat,s.lng];ll.push(p);
+      L.marker(p,{icon:L.divIcon({className:'pin',html:String(i+1),iconSize:[30,30]})}).addTo(map).bindPopup(`<b>${esc(s.cliente)}</b><br>${esc(r.id)} · ${esc(r.piloto)}`)});
+    if(r.pos&&hasC(r.pos)){const p=[r.pos.lat,r.pos.lng];ll.push(p);
+      L.marker(p,{zIndexOffset:1000,icon:L.divIcon({className:'pin drv',html:esc(r.piloto||r.id),iconSize:null,iconAnchor:[16,15]})}).addTo(map).bindPopup(`<b>${esc(r.piloto)}</b> · ${esc(r.placa)}<br>${esc(r.id)} · ${doneStops(r)}/${r.stops.length} clientes<br>Ubicación ${ago(r.pos.t)}`)}});
+  if(!ll.length)map.setView([14.54,-91.68],10);else if(ll.length===1)map.setView(ll[0],14);else map.fitBounds(ll,{padding:[30,30]});
+}
+/* Rendimiento por piloto: entregas, efectividad, km, horas, combustible */
+function perfTable(rs){
+  const P={};rs.forEach(r=>{const k=r.piloto||'(sin piloto)',o=P[k]=P[k]||{p:k,rutas:0,cli:0,ent:0,no:0,paq:0,km:0,ms:0,svc:0,nsvc:0,gal:0,cost:0};
+    o.rutas++;o.cli+=r.stops.length;o.paq+=paqRoute(r);o.km+=kmRec(r)||0;if(r.finalizado)o.ms+=tRuta(r);o.gal+=galRoute(r)||0;o.cost+=costRoute(r)||0;
+    r.stops.forEach(s=>{if(s.status==='Entregado')o.ent++;if(s.status==='No entregado')o.no++;if(s.llegada&&s.entregado){o.svc+=s.entregado-s.llegada;o.nsvc++}})});
+  const L=Object.values(P).sort((a,b)=>b.ent-a.ent);
+  return `<div class="scroll"><table><thead><tr><th>Piloto</th><th class="r">Rutas</th><th class="r">Clientes</th><th class="r">Entregados</th><th class="r">No entregados</th><th class="r">Efectividad</th><th class="r">Paquetes</th><th class="r">Km</th><th class="r">Horas en ruta</th><th class="r">Entregas por hora</th><th class="r">Servicio promedio</th><th class="r">Galones</th><th class="r">Combustible</th></tr></thead><tbody>
+  ${L.map(o=>`<tr><td>${esc(o.p)}</td><td class="r">${o.rutas}</td><td class="r">${o.cli}</td><td class="r">${o.ent}</td><td class="r">${o.no}</td><td class="r">${o.ent+o.no?Math.round(o.ent/(o.ent+o.no)*100)+'%':'—'}</td><td class="r">${o.paq}</td><td class="r">${fmtKm(o.km)}</td><td class="r">${dur(o.ms)}</td><td class="r">${o.ms?(o.ent/(o.ms/3600000)).toLocaleString('es',{maximumFractionDigits:1}):'—'}</td><td class="r">${o.nsvc?dur(o.svc/o.nsvc):'—'}</td><td class="r">${fmtGal(o.gal)}</td><td class="r">${fmtMoney(o.cost)}</td></tr>`).join('')||'<tr><td colspan="13" class="mut">Sin rutas.</td></tr>'}
+  </tbody></table></div>`}
+
 /* ============ vista: reporte ============ */
 const F={desde:'',hasta:'',placa:'',piloto:''};
 function reportRows(rs){const out=[];for(const r of rs)for(const s of r.stops)for(const d of s.docs)out.push({r,s,d});return out}
 function viewReport(){
   if(!F.desde){F.desde=todayStr().slice(0,8)+'01';F.hasta=todayStr()}
-  const rs=S.routes.filter(r=>(!F.desde||r.fecha>=F.desde)&&(!F.hasta||r.fecha<=F.hasta)&&(!F.placa||r.placa===F.placa)&&(!F.piloto||norm(r.piloto)===norm(F.piloto))).sort((a,b)=>(a.fecha+a.id).localeCompare(b.fecha+b.id));
+  const rs=S.routes.filter(canSee).filter(r=>(!F.desde||r.fecha>=F.desde)&&(!F.hasta||r.fecha<=F.hasta)&&(!F.placa||r.placa===F.placa)&&(!F.piloto||norm(r.piloto)===norm(F.piloto))).sort((a,b)=>(a.fecha+a.id).localeCompare(b.fecha+b.id));
   const rows=reportRows(rs),svc=(S.svcMin||30)*60000;
   const totKm=rs.reduce((a,r)=>a+(kmRec(r)||0),0),totT=rs.reduce((a,r)=>a+(r.finalizado?tRuta(r):0),0);
   const byC={};rows.forEach(({s,d})=>{const k=s.codigo||norm(s.cliente);const o=byC[k]=byC[k]||{c:s.cliente,cod:s.codigo||'',docs:0,paq:0,ent:0,tot:0};o.docs++;o.paq+=+d.paq||0;o.tot+=+d.total||0;if(s.status==='Entregado')o.ent+=+d.paq||0});
@@ -1007,6 +1209,7 @@ function viewReport(){
       <div class="kpi"><div class="num">${rows.filter(x=>x.s.status==='Entregado').length}/${rows.length}</div><small>documentos entregados</small></div>
       <div class="kpi"><div class="num">${fmtKm(totKm)}</div><small>km recorridos</small></div>
       <div class="kpi"><div class="num">${dur(totT)}</div><small>horas en ruta</small></div>
+      <div class="kpi"><div class="num" style="font-size:clamp(20px,3.6vw,30px)">${fmtMoney(rs.reduce((a,r)=>a+(costRoute(r)||0),0))}</div><small>combustible · ${fmtGal(rs.reduce((a,r)=>a+(galRoute(r)||0),0))} gal</small></div>
     </div></div></section>
   <div class="grid card">
     <label>Desde<input type="date" id="fD" value="${F.desde}"></label>
@@ -1015,9 +1218,17 @@ function viewReport(){
     <label>Piloto<select id="fPi"><option value="">Todos</option>${pilotos.map(p=>`<option ${p===F.piloto?'selected':''}>${esc(p)}</option>`).join('')}</select></label>
   </div>
   <h2>Totales por ruta</h2>
-  <div class="scroll"><table><thead><tr><th>Fecha</th><th>Viaje</th><th>Placa</th><th>Piloto</th><th>Estado</th><th class="r">Clientes</th><th class="r">Paquetes</th><th class="r">Peso</th><th class="r">KM salida</th><th class="r">KM entrada</th><th class="r">Km</th><th>En ruta</th><th>Finalizado</th><th class="r">Tiempo</th></tr></thead><tbody>
-  ${rs.map(r=>`<tr><td>${fmtDate(r.fecha)}</td><td><a href="#ruta-${esc(r.id)}">${esc(r.id)}</a></td><td>${esc(r.placa)}</td><td>${esc(r.piloto)}</td><td>${esc(r.status)}</td><td class="r">${r.stops.length}</td><td class="r">${paqRoute(r)}</td><td class="r">${fmtQ(totRoute(r))}</td><td class="r">${fmtKm(r.kmSalida)}</td><td class="r">${fmtKm(r.kmEntrada)}</td><td class="r">${fmtKm(kmRec(r))}</td><td>${fmtT(r.enRuta)}</td><td>${fmtT(r.finalizado)}</td><td class="r">${dur(tRuta(r))}</td></tr>`).join('')}
-  </tbody><tfoot><tr><td colspan="6">Total</td><td class="r">${rs.reduce((a,r)=>a+paqRoute(r),0)}</td><td class="r">${fmtQ(totQ)}</td><td></td><td></td><td class="r">${fmtKm(totKm)}</td><td></td><td></td><td class="r">${dur(totT)}</td></tr></tfoot></table></div>
+  <div class="scroll"><table><thead><tr><th>Fecha</th><th>Viaje</th><th>Placa</th><th>Piloto</th><th>Estado</th><th class="r">Clientes</th><th class="r">Paquetes</th><th class="r">Peso</th><th class="r">KM salida</th><th class="r">KM entrada</th><th class="r">Km</th><th class="r">Galones</th><th class="r">Combustible</th><th>En ruta</th><th>Finalizado</th><th class="r">Tiempo</th></tr></thead><tbody>
+  ${rs.map(r=>`<tr><td>${fmtDate(r.fecha)}</td><td><a href="#ruta-${esc(r.id)}">${esc(r.id)}</a></td><td>${esc(r.placa)}</td><td>${esc(r.piloto)}</td><td>${esc(r.status)}</td><td class="r">${r.stops.length}</td><td class="r">${paqRoute(r)}</td><td class="r">${fmtQ(totRoute(r))}</td><td class="r">${fmtKm(r.kmSalida)}</td><td class="r">${fmtKm(r.kmEntrada)}</td><td class="r">${fmtKm(kmRec(r))}</td><td class="r">${fmtGal(galRoute(r))}</td><td class="r">${fmtMoney(costRoute(r))}</td><td>${fmtT(r.enRuta)}</td><td>${fmtT(r.finalizado)}</td><td class="r">${dur(tRuta(r))}</td></tr>`).join('')}
+  </tbody><tfoot><tr><td colspan="6">Total</td><td class="r">${rs.reduce((a,r)=>a+paqRoute(r),0)}</td><td class="r">${fmtQ(totQ)}</td><td></td><td></td><td class="r">${fmtKm(totKm)}</td><td class="r">${fmtGal(rs.reduce((a,r)=>a+(galRoute(r)||0),0))}</td><td class="r">${fmtMoney(rs.reduce((a,r)=>a+(costRoute(r)||0),0))}</td><td></td><td></td><td class="r">${dur(totT)}</td></tr></tfoot></table></div>
+  <h2>Rendimiento por piloto</h2>
+  <p class="mut" style="font-size:14px;margin-top:-6px">Efectividad = entregados ÷ (entregados + no entregados). Servicio = de la llegada a la entrega.</p>
+  ${perfTable(rs)}
+  ${isOfi()?`<h2>Combustible por vehículo</h2>
+  <p class="mut" style="font-size:14px;margin-top:-6px">Precio del galón: ${fmtMoney(fuelCfg().precio)}. El rendimiento (km por galón) de cada vehículo se cambia en Ajustes.</p>
+  <div class="scroll"><table><thead><tr><th>Placa</th><th>Tipo</th><th class="r">Rutas</th><th class="r">Km</th><th class="r">Km/galón</th><th class="r">Galones</th><th class="r">Costo</th><th class="r">Costo por km</th></tr></thead><tbody>
+  ${Object.values(rs.reduce((m,r)=>{if(!r.placa)return m;const o=m[r.placa]=m[r.placa]||{p:r.placa,t:r.tipo,n:0,km:0,gal:0,c:0,rd:rendOf(r)};o.n++;o.km+=kmRec(r)||0;o.gal+=galRoute(r)||0;o.c+=costRoute(r)||0;return m},{})).sort((a,b)=>b.c-a.c).map(o=>`<tr><td>${esc(o.p)}</td><td>${esc(o.t||'')}</td><td class="r">${o.n}</td><td class="r">${fmtKm(o.km)}</td><td class="r">${o.rd||'—'}</td><td class="r">${fmtGal(o.gal)}</td><td class="r">${fmtMoney(o.c)}</td><td class="r">${o.km?fmtMoney(o.c/o.km):'—'}</td></tr>`).join('')||'<tr><td colspan="8" class="mut">Sin rutas.</td></tr>'}
+  </tbody></table></div>`:''}
   <h2>Totales por cliente</h2>
   <table class="stack"><thead><tr><th>Cliente</th><th>Código</th><th class="r">Documentos</th><th class="r">Paquetes</th><th class="r">Entregados</th><th class="r">Peso</th></tr></thead><tbody>
   ${Object.values(byC).sort((a,b)=>b.paq-a.paq).map(o=>`<tr><td>${esc(o.c)}</td><td>${esc(o.cod)}</td><td class="r">${o.docs}</td><td class="r">${o.paq}</td><td class="r">${o.ent}</td><td class="r">${fmtQ(o.tot)}</td></tr>`).join('')}
@@ -1047,18 +1258,39 @@ async function editClient(key){
       <label>Nombre<input id="kN" value="${esc(c.name||'')}" required></label>
       <label>Departamento<input id="kD" value="${esc(c.dep||'')}"></label>
       <label>Municipio<input id="kM" value="${esc(c.muni||'')}"></label>
-      <label>Coordenadas (opcional)<input id="kG" value="${esc(coordTxt(c))}" placeholder="14.5627, -91.6849"></label></div>
+      <label>Coordenadas (opcional)<input id="kG" value="${esc(coordTxt(c))}" placeholder="14.5627, -91.6849"></label>
+      <label>Teléfono / WhatsApp<input id="kT" value="${esc(c.tel||'')}" inputmode="tel" placeholder="5555 1234"></label>
+      <label>Recibe desde<input id="kHi" type="time" value="${esc(c.hIni||'')}"></label>
+      <label>Recibe hasta<input id="kHf" type="time" value="${esc(c.hFin||'')}"></label></div>
     <p class="err" id="kErr"></p><div class="actions"><button type="button" class="btn ghost" data-close="">Cancelar</button><button class="btn">Guardar</button></div></form>`);
   $('#kF').onsubmit=e=>{e.preventDefault();const code=normCode($('#kC').value),name=$('#kN').value.trim(),g=$('#kG').value.trim(),co=g?parseCoord(g.replace(/.*@/,'')):null,nk=cliKey(name,code);
     if(!name){$('#kErr').textContent='Falta el nombre';return}
     if(g&&!co){$('#kErr').textContent='Coordenadas no válidas. Ej: 14.5627, -91.6849';return}
     if(nk!==key&&S.clients[nk]){$('#kErr').textContent=`Ya existe: ${S.clients[nk].name}`;return}
-    const o={name,...(code?{codigo:code,cat:1}:{}),dep:$('#kD').value.trim(),muni:$('#kM').value.trim(),...(co||{})};
+    const hi=$('#kHi').value,hf=$('#kHf').value;if((hi&&!hf)||(hf&&!hi)||(hi&&hf&&hi>=hf)){$('#kErr').textContent='Revisa el horario: “desde” debe ser antes de “hasta”';return}
+    const o={name,...(code?{codigo:code,cat:1}:{}),dep:$('#kD').value.trim(),muni:$('#kM').value.trim(),...(co||{}),tel:$('#kT').value.trim(),hIni:hi,hFin:hf};
     if(key)delete S.clients[key];S.clients[nk]=o;
     if(code)S.routes.forEach(r=>{if(r.status==='Creada')r.stops.forEach(s=>{if(s.codigo===code){s.cliente=name;if(co){s.lat=co.lat;s.lng=co.lng}}})});
     save();done('ok')};
-  if(await p==='ok'){toast('Cliente guardado');keepY()}
+  if(await p==='ok'){toast('Cliente guardado');if(location.hash==='#ajustes')keepY();else go()}
 }
+/* Historial del cliente: todas sus visitas en las rutas guardadas */
+async function clientHistory(codigo,name){
+  codigo=normCode(codigo);const c=findClient(codigo,name)||{name};const rows=[];
+  for(const r of S.routes)for(const s of r.stops)if(codigo?s.codigo===codigo:norm(s.cliente)===norm(name))rows.push({r,s});
+  rows.sort((a,b)=>(b.r.fecha+b.r.id).localeCompare(a.r.fecha+a.r.id));
+  const ent=rows.filter(x=>x.s.status==='Entregado'),no=rows.filter(x=>x.s.status==='No entregado');
+  const ult=ent.map(x=>x.s.entregado).sort((a,b)=>b-a)[0];
+  const mot={};no.forEach(x=>{const m=x.s.motivo||'Sin motivo';mot[m]=(mot[m]||0)+1});
+  const k=Object.entries(S.clients||{}).find(([,v])=>v===c)?.[0];
+  await modal(`<h3>Historial · ${esc(c.name||name)}</h3>
+    <p class="mut" style="margin:0">${esc(codigo||'')}${c.muni?' · '+esc(titleCase(c.muni)):''}${c.tel?' · Tel. '+esc(c.tel):''}${c.hIni?' · recibe '+esc(c.hIni)+'–'+esc(c.hFin):''}</p>
+    <div class="kpis" style="margin:10px 0"><div class="kpi"><div class="num">${rows.length}</div><small>visitas</small></div><div class="kpi"><div class="num">${ent.length}</div><small>entregadas</small></div><div class="kpi"><div class="num">${no.length}</div><small>no entregadas</small></div><div class="kpi"><div class="num">${rows.reduce((a,x)=>a+paqStop(x.s),0)}</div><small>paquetes</small></div></div>
+    <p style="margin:0 0 8px">Última entrega: <b>${ult?new Date(ult).toLocaleString('es'):'—'}</b>${no.length?'<br>Motivos de no entrega: '+Object.entries(mot).map(([m,n])=>esc(m)+' ('+n+')').join(', '):''}</p>
+    <div class="scroll"><table><thead><tr><th>Fecha</th><th>Viaje</th><th>Docs</th><th class="r">Paq.</th><th>Estado</th><th>Hora</th></tr></thead><tbody>
+    ${rows.slice(0,60).map(({r,s})=>`<tr><td>${fmtDate(r.fecha)}</td><td>${esc(r.id)}</td><td>${esc(s.docs.map(d=>d.doc).join(', '))}</td><td class="r">${paqStop(s)}</td><td>${esc(s.status)}${s.motivo?' · '+esc(s.motivo):''}</td><td>${fmtT(s.entregado)}</td></tr>`).join('')||'<tr><td class="mut" colspan="6">Sin visitas registradas</td></tr>'}
+    </tbody></table></div>
+    <div class="actions">${k&&isOfi()?`<button class="btn ghost" data-close="edit">Editar cliente</button>`:''}<button class="btn" data-close="">Cerrar</button></div>`).then(v=>{if(v==='edit')editClient(k)})}
 /* Lee la primera hoja de un .xlsx sin librerías (es un zip con XML) */
 async function readXlsx(buf){
   const v=new DataView(buf),u=new Uint8Array(buf),td=new TextDecoder();let e=u.length-22;while(e>=0&&v.getUint32(e,true)!==0x06054b50)e--;
@@ -1078,12 +1310,12 @@ function readCsv(t){t=t.replace(/^\ufeff/,'');const l1=t.split('\n')[0],sep=['\t
 function loadClients(rows){
   let h=-1,ix={};
   for(let i=0;i<Math.min(rows.length,15)&&h<0;i++){const H=rows[i].map(nameKey),f=re=>H.findIndex(x=>re.test(x));const cod=f(/^(ID|COD)/),nom=H.findIndex((x,j)=>j!==cod&&/CLIENTE|NOMBRE|DESTINATARIO/.test(x));
-    if(cod>=0&&nom>=0){h=i;ix={cod,nom,dep:f(/^DEP/),muni:f(/^MUNI/),lat:f(/^LAT/),lng:f(/^(LON|LNG)/),co:f(/^COORD/)}}}
+    if(cod>=0&&nom>=0){h=i;ix={cod,nom,dep:f(/^DEP/),muni:f(/^MUNI/),lat:f(/^LAT/),lng:f(/^(LON|LNG)/),co:f(/^COORD/),tel:f(/^(TEL|CEL|WHATS|PHONE|MOVIL)/)}}}
   if(h<0)throw new Error('No se encontraron las columnas Id (o Código) y Cliente (o Nombre)');
   const res={nuevos:0,act:0};
   for(const c of rows.slice(h+1)){const code=normCode(c[ix.cod]),name=(c[ix.nom]||'').replace(/\s+/g,' ');if(!code||!name)continue;
     const k='C:'+code,old=S.clients[k],o={...(old||{}),name,codigo:code,cat:1};
-    if(ix.dep>=0)o.dep=c[ix.dep]||'';if(ix.muni>=0)o.muni=c[ix.muni]||'';
+    if(ix.dep>=0)o.dep=c[ix.dep]||'';if(ix.muni>=0)o.muni=c[ix.muni]||'';if(ix.tel>=0&&c[ix.tel])o.tel=c[ix.tel];
     const co=ix.lat>=0&&ix.lng>=0&&c[ix.lat]&&c[ix.lng]?parseCoord(num(c[ix.lat])+', '+num(c[ix.lng])):ix.co>=0?parseCoord(c[ix.co]):null;if(co){o.lat=co.lat;o.lng=co.lng}
     S.clients[k]=o;old?res.act++:res.nuevos++}
   // los que estaban guardados solo por nombre se unen a su código
@@ -1101,8 +1333,8 @@ function viewSettings(){
   app.innerHTML=`<section class="hero"><div class="in"><h1>Ajustes</h1><p class="mut" style="margin:6px 0 0">Vehículos, punto de salida y respaldo de datos.</p></div></section>
   <h2>Vehículos · ${S.vehicles.length}</h2>
   <p class="mut" style="margin-top:-6px">${['PANEL','PICKUP','CAMION','MOTO'].map(t=>`${S.vehicles.filter(v=>norm(v.tipo)===t).length} ${t.toLowerCase()}`).join(' · ')}</p>
-  <table class="stack"><thead><tr><th>Placa</th><th>Tipo</th><th>Piloto habitual</th><th></th></tr></thead><tbody>
-  ${[...S.vehicles].map((v,i)=>({v,i})).sort((a,b)=>norm(a.v.tipo).localeCompare(norm(b.v.tipo))||a.v.placa.localeCompare(b.v.placa)).map(({v,i})=>`<tr><td><b>${esc(v.placa)}</b></td><td>${esc(v.tipo)}</td><td><select data-vp="${i}" aria-label="Piloto habitual de ${esc(v.placa)}" style="min-height:36px;padding:4px 8px"><option value="">—</option>${S.pilots.map(p=>`<option ${p===v.piloto?'selected':''}>${esc(p)}</option>`).join('')}</select></td><td class="r"><button class="link" data-v="${i}">Quitar</button></td></tr>`).join('')}
+  <table class="stack"><thead><tr><th>Placa</th><th>Tipo</th><th>Piloto habitual</th><th>Km por galón</th><th></th></tr></thead><tbody>
+  ${[...S.vehicles].map((v,i)=>({v,i})).sort((a,b)=>norm(a.v.tipo).localeCompare(norm(b.v.tipo))||a.v.placa.localeCompare(b.v.placa)).map(({v,i})=>`<tr><td><b>${esc(v.placa)}</b></td><td>${esc(v.tipo)}</td><td><select data-vp="${i}" aria-label="Piloto habitual de ${esc(v.placa)}" style="min-height:36px;padding:4px 8px"><option value="">—</option>${S.pilots.map(p=>`<option ${p===v.piloto?'selected':''}>${esc(p)}</option>`).join('')}</select></td><td><input data-vr="${i}" type="number" min="1" step="0.1" inputmode="decimal" value="${esc(v.rend||'')}" placeholder="${fuelCfg().rend[norm(v.tipo)]||''} (tipo)" aria-label="Km por galón de ${esc(v.placa)}" style="min-height:36px;padding:4px 8px;max-width:120px"></td><td class="r"><button class="link" data-v="${i}">Quitar</button></td></tr>`).join('')}
   </tbody></table>
   <form id="vF" class="grid card" style="margin-top:10px" autocomplete="off"><label>Placa<input id="vP" required placeholder="P123ABC"></label><label>Tipo<select id="vT"><option>PANEL</option><option>PICKUP</option><option>CAMION</option><option>MOTO</option></select></label><button class="btn" style="align-self:end">Agregar vehículo</button></form>
   <h2>Pilotos · ${S.pilots.length}</h2>
@@ -1120,12 +1352,32 @@ function viewSettings(){
     <label>Tiempo de servicio permitido (minutos)<input id="sM" type="number" min="1" value="${S.svcMin||30}"></label>
     <label>Velocidad promedio para estimar (km/h)<input id="sV" type="number" min="5" value="${S.speed||30}"></label>
   </div>
+  <h2>Combustible</h2>
+  <div class="grid card">
+    <label>Precio del galón (Q)<input id="fuP" type="number" min="0" step="0.01" inputmode="decimal" value="${fuelCfg().precio}"></label>
+    ${['PANEL','PICKUP','CAMION','MOTO'].map(k=>`<label>Km por galón · ${k.toLowerCase()}<input data-fr="${k}" type="number" min="1" step="0.1" inputmode="decimal" value="${fuelCfg().rend[k]}"></label>`).join('')}
+  </div>
+  <p class="mut" style="font-size:14px;margin-top:-4px">Costo de cada ruta = km recorridos ÷ km por galón × precio. Si un vehículo rinde distinto a su tipo, ponle su propio valor en la tabla de vehículos.</p>
+  <h2>Alertas del tablero</h2>
+  <div class="grid card">
+    <label>Horas máximas en ruta<input data-al="horas" type="number" min="1" step="0.5" value="${alertCfg().horas}"></label>
+    <label>Distancia máxima al cliente al entregar (metros)<input data-al="distM" type="number" min="50" step="50" value="${alertCfg().distM}"></label>
+    <label>Minutos sin ubicación del piloto<input data-al="sinPosMin" type="number" min="5" step="5" value="${alertCfg().sinPosMin}"></label>
+  </div>
+  <h2>Usuarios y PIN</h2>
+  <div class="card">
+    <p style="margin-top:0">Con el PIN de oficina activo, cada piloto entra con su nombre y su PIN y <b>solo ve sus rutas</b>. La oficina ve todo, el tablero y los ajustes. Solo la oficina puede eliminar rutas iniciadas o finalizadas.</p>
+    <div class="row"><b class="sp">Oficina</b><span class="mut">${pinOn()?'PIN activo ✓':'Sin PIN: todos entran como oficina'}</span><button class="btn sm" data-pin="__ofi">${pinOn()?'Cambiar PIN':'Activar PIN de oficina'}</button>${pinOn()?'<button class="btn danger sm" id="pinOff">Quitar todos los PIN</button>':''}</div>
+    <table class="stack" style="margin-top:10px"><thead><tr><th>Piloto</th><th>PIN</th><th></th></tr></thead><tbody>
+    ${S.pilots.map(p=>`<tr><td>${esc(p)}</td><td>${S.pins&&S.pins[p]?'Asignado ✓':'<span class="mut">Sin PIN</span>'}</td><td class="r"><button class="link" data-pin="${esc(p)}">${S.pins&&S.pins[p]?'Cambiar PIN':'Asignar PIN'}</button></td></tr>`).join('')}
+    </tbody></table>
+  </div>
   <h2 id="clientes">Base de clientes · ${cl.length}</h2>
   <p class="mut" style="margin-top:-6px">Con el código, la app llena sola el nombre del cliente. La coordenada se guarda en la primera entrega.</p>
-  <div class="row card"><button class="btn" id="cImp">Cargar Excel de clientes</button><button class="btn ghost" id="cNew">+ Agregar cliente</button><span class="mut" style="font-size:14px">Columnas: Id, Cliente, Departamento, Municipio (y si quieres Latitud, Longitud). Al cargar otra vez se actualiza, no se duplica.</span></div>
+  <div class="row card"><button class="btn" id="cImp">Cargar Excel de clientes</button><button class="btn ghost" id="cNew">+ Agregar cliente</button><span class="mut" style="font-size:14px">Columnas: Id, Cliente, Departamento, Municipio (y si quieres Teléfono, Latitud, Longitud). Al cargar otra vez se actualiza, no se duplica.</span></div>
   <input id="cQ" placeholder="Buscar por código, nombre o municipio" style="max-width:520px;margin:10px 0" value="${esc(qCli)}">
-  <table class="stack" id="cT"><thead><tr><th>Cliente</th><th>Código</th><th>Municipio</th><th>Coordenadas</th><th></th></tr></thead><tbody>
-  ${cl.map(([k,c])=>`<tr data-q="${esc(nameKey([c.codigo,c.name,c.muni,c.dep].join(' ')))}"><td>${esc(c.name)}</td><td>${esc(c.codigo||'—')}</td><td>${esc(titleCase(c.muni)||'—')}</td><td>${c.lat!=null?`<a href="${mapsUrl(c)}" target="_blank" rel="noopener">${coordTxt(c)}</a>`:'—'}</td><td class="r" style="white-space:nowrap"><button class="link" data-ce="${esc(k)}">Editar</button> &nbsp;<button class="link" data-c="${esc(k)}">Quitar</button></td></tr>`).join('')||'<tr><td class="mut">Sin clientes</td></tr>'}
+  <table class="stack" id="cT"><thead><tr><th>Cliente</th><th>Código</th><th>Municipio</th><th>Teléfono</th><th>Horario</th><th>Coordenadas</th><th></th></tr></thead><tbody>
+  ${cl.map(([k,c])=>`<tr data-q="${esc(nameKey([c.codigo,c.name,c.muni,c.dep].join(' ')))}"><td>${esc(c.name)}</td><td>${esc(c.codigo||'—')}</td><td>${esc(titleCase(c.muni)||'—')}</td><td>${esc(c.tel||'—')}</td><td>${c.hIni?esc(c.hIni+'–'+c.hFin):'—'}</td><td>${c.lat!=null?`<a href="${mapsUrl(c)}" target="_blank" rel="noopener">${coordTxt(c)}</a>`:'—'}</td><td class="r" style="white-space:nowrap"><button class="link" data-ch="${esc(k)}">Historial</button> &nbsp;<button class="link" data-ce="${esc(k)}">Editar</button> &nbsp;<button class="link" data-c="${esc(k)}">Quitar</button></td></tr>`).join('')||'<tr><td class="mut">Sin clientes</td></tr>'}
   </tbody></table>
   <h2>Conexión a Google Sheets</h2>
   <div class="card">
@@ -1146,9 +1398,16 @@ function viewSettings(){
   app.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{S.vehicles.splice(+b.dataset.v,1);save();viewSettings()});
   app.querySelectorAll('[data-c]').forEach(b=>b.onclick=async()=>{const c=S.clients[b.dataset.c];if(!await ask('Quitar cliente',`Se quitará ${c.name} de la base de clientes.`,'Quitar',1))return;delete S.clients[b.dataset.c];save();keepY()});
   app.querySelectorAll('[data-ce]').forEach(b=>b.onclick=()=>editClient(b.dataset.ce));
+  app.querySelectorAll('[data-ch]').forEach(b=>b.onclick=()=>{const c=S.clients[b.dataset.ch];clientHistory(c.codigo,c.name)});
   const cq=$('#cQ'),cf=()=>{qCli=cq.value;const q=nameKey(qCli);app.querySelectorAll('#cT tr[data-q]').forEach(tr=>tr.style.display=!q||tr.dataset.q.includes(q)?'':'none')};cq.oninput=cf;cf();
   $('#cNew').onclick=()=>editClient(null);$('#cImp').onclick=()=>$('#cliFile').click();
   $('#vF').onsubmit=e=>{e.preventDefault();const p=norm($('#vP').value).replace(/\s/g,'');if(S.vehicles.some(v=>v.placa===p)){toast('Esa placa ya existe',1);return}S.vehicles.push({placa:p,tipo:$('#vT').value,piloto:''});save();viewSettings()};
+  app.querySelectorAll('[data-vr]').forEach(s=>s.onchange=()=>{const v=+s.value;S.vehicles[+s.dataset.vr].rend=v>0?v:null;save();toast('Rendimiento guardado')});
+  $('#fuP').onchange=e=>{S.fuel={...fuelCfg(),precio:Math.max(0,+e.target.value||0)};save();toast('Precio guardado')};
+  app.querySelectorAll('[data-fr]').forEach(s=>s.onchange=()=>{const f=fuelCfg();f.rend[s.dataset.fr]=Math.max(1,+s.value||FUEL_DEF.rend[s.dataset.fr]);S.fuel=f;save();toast('Rendimiento guardado')});
+  app.querySelectorAll('[data-al]').forEach(s=>s.onchange=()=>{const a=alertCfg(),v=+s.value;if(v>0)a[s.dataset.al]=v;S.alerts=a;save();toast('Alerta guardada')});
+  app.querySelectorAll('[data-pin]').forEach(b=>b.onclick=()=>setPin(b.dataset.pin));
+  $('#pinOff')&&($('#pinOff').onclick=async()=>{if(await ask('Quitar todos los PIN','Todos los equipos entrarán sin PIN y verán todas las rutas.','Quitar',1)){S.pins={};ME=null;try{localStorage.removeItem(UKEY)}catch(e){}save();updUser();viewSettings()}});
   app.querySelectorAll('[data-vp]').forEach(s=>s.onchange=()=>{S.vehicles[+s.dataset.vp].piloto=s.value;save();toast('Piloto habitual guardado')});
   app.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{S.pilots.splice(+b.dataset.p,1);save();viewSettings()});
   $('#pF').onsubmit=e=>{e.preventDefault();const n=$('#pN').value.trim();if(!n)return;if(S.pilots.some(x=>norm(x)===norm(n))){toast('Ese piloto ya existe',1);return}S.pilots.push(n);save();viewSettings()};
