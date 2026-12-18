@@ -378,7 +378,7 @@ let map=null;
 const UKEY='rutasUsuario';let ME=null;try{ME=JSON.parse(localStorage.getItem(UKEY))}catch(e){}
 const rolOfi=()=>connected()&&SY.rol==='oficina';
 const pinOn=()=>!!(S.pins&&S.pins.__ofi);
-const logged=()=>rolOfi()?(!pinOn()||!!(ME&&ME.ofi&&ME.h===S.pins.__ofi)):!!(ME&&!ME.ofi&&ME.name&&(!(S.pins||{})[ME.name]||ME.h===S.pins[ME.name]));
+const logged=()=>rolOfi()?(!pinOn()||!!(ME&&ME.ofi&&ME.h===S.pins.__ofi)):connected()&&!!(ME&&!ME.ofi&&ME.name&&(!(S.pins||{})[ME.name]||ME.h===S.pins[ME.name]));
 const isOfi=()=>rolOfi()&&logged();
 const meName=()=>!rolOfi()&&ME&&!ME.ofi?ME.name:null;
 const canSee=r=>{const m=meName();return isOfi()||(!!m&&(r.piloto===m||(!r.piloto&&r.status==='Creada')))};
@@ -387,6 +387,18 @@ function updUser(){const b=$('#userB');if(!b)return;const on=logged()&&(!rolOfi(
   document.querySelectorAll('nav [data-ofi]').forEach(a=>a.hidden=!isOfi())}
 function viewLogin(){
   const ofi=rolOfi(),pins=S.pins||{};
+  if(!connected()){ // sin conexión no se trabaja: lo hecho quedaría solo en este teléfono
+    const n=S.routes.filter(r=>!r.demo).length;
+    app.innerHTML=`<section class="hero cover"><div class="in"><div class="logo">PRIMSA</div><div class="tagline">MÁS QUE REPUESTOS</div><div class="kicker">RUTAS DE ENTREGA</div><div class="subk">Conecta este teléfono</div></div></section>
+    <form id="cF" class="card" style="max-width:440px;margin:0 auto" autocomplete="off">
+      <p style="margin-top:0">Este teléfono <b>no está conectado</b> a la hoja de la oficina. Abre el <b>enlace de conexión</b> que te mandó la oficina, o cópialo y pégalo aquí:</p>
+      <label>Enlace de conexión<input id="cL" placeholder="https://…#conectar=…" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+      <p class="err" id="cE"></p><button class="btn" style="width:100%">Conectar</button>
+      ${n?`<p class="mut" style="font-size:14px;margin-bottom:0">Las ${n} ruta${n>1?'s':''} guardada${n>1?'s':''} en este teléfono se suben a la hoja al conectarse.</p>`:''}</form>`;
+    $('#cF').onsubmit=e=>{e.preventDefault();const v=$('#cL').value.trim(),i=v.indexOf('#conectar=');
+      if(i<0){$('#cE').textContent='Ese no es el enlace de conexión. Debe tener “#conectar=”.';return}
+      location.hash=v.slice(i+1)};
+    return}
   app.innerHTML=`<section class="hero cover"><div class="in"><div class="logo">PRIMSA</div><div class="tagline">MÁS QUE REPUESTOS</div><div class="kicker">RUTAS DE ENTREGA</div><div class="subk">${ofi?'Acceso de oficina':'Elige tu nombre para empezar'}</div></div></section>
   <form id="lF" class="card" style="max-width:440px;margin:0 auto" autocomplete="off">
     ${ofi?'':`<label>Piloto<select id="lU"><option value="">Elige tu nombre…</option>${S.pilots.map(p=>`<option ${ME&&ME.name===p?'selected':''}>${esc(p)}</option>`).join('')}</select></label>`}
@@ -1482,9 +1494,6 @@ const joinLink=(k=SY.k)=>location.origin+location.pathname+'#conectar='+btoa(une
 function joinFromHash(){
   const m=location.hash.match(/^#conectar=([\w-]+)/);if(!m)return;
   history.replaceState(null,'',location.pathname+'#rutas'); // la clave no queda en la barra ni en el historial
-  joinFromCode(m[1])}
-function joinFromCode(code){
-  const m=[0,code];
   let d;try{d=JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g,'+').replace(/_/g,'/')))))}catch(e){toast('El enlace de conexión está incompleto. Pide que te lo manden de nuevo.',1);return}
   toast('Conectando con la hoja de Google…');
   connectTo(d.u,d.k).then(async j=>{await sync();if(j.rol==='oficina')history.replaceState(null,'',location.pathname+location.search+'#tablero');
@@ -1568,15 +1577,7 @@ function softRender(){
   const a=document.activeElement;
   if(dlg.open||(a&&app.contains(a)&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)))return; // no interrumpir al usuario
   needRender=false;const y=scrollY;go();scrollTo(0,y)}
-$('#syncB').onclick=()=>{if(connected())sync();else pasteJoin()};
-/* iPhone: el ícono de la pantalla de inicio guarda sus datos aparte de Safari, y al tocar un enlace se abre Safari.
-   Aquí se puede pegar el enlace de conexión para conectar este mismo lugar. */
-async function pasteJoin(){
-  const p=modal(`<h3>Conectar este teléfono</h3><p>Pega aquí el enlace de conexión que te mandó la oficina por WhatsApp (mantén presionado el enlace → Copiar).</p><label>Enlace de conexión<textarea id="pjIn" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label><p class="err" id="pjErr"></p><div class="actions"><button class="btn ghost" data-close="">Cancelar</button>${isOfi()||!logged()?'<button class="btn ghost" data-close="aj">Ajustes</button>':''}<button class="btn" id="pjOk">Conectar</button></div>`);
-  let code='';
-  $('#pjOk').onclick=()=>{const m=$('#pjIn').value.trim().match(/#conectar=([\w-]+)/);if(!m){$('#pjErr').textContent='Ese no es el enlace de conexión. Debe contener “#conectar=”.';return}code=m[1];done('ok')};
-  const r=await p;
-  if(r==='ok')joinFromCode(code);else if(r==='aj')location.hash='ajustes'}
+$('#syncB').onclick=()=>{if(connected())sync();else location.hash='ajustes'};
 addEventListener('online',()=>sync());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
 setInterval(()=>{if(!document.hidden)sync()},30000);
