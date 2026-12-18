@@ -443,9 +443,10 @@ function viewRoute(id){
   ${cre?addForm():''}`;
 
   if(cre){
-    $('#rPlaca').onchange=e=>{const v=veh.find(x=>x.placa===e.target.value);r.placa=e.target.value;if(v){r.tipo=v.tipo;if(v.piloto)r.piloto=v.piloto}save();viewRoute(id)};
-    $('#rPiloto').onchange=e=>{r.piloto=e.target.value.trim();save()};
-    $('#rFecha').onchange=e=>{r.fecha=e.target.value||todayStr();save()};
+    const cur=()=>R(id)||r; // la ruta vigente, aunque la sincronización la haya reemplazado
+    $('#rPlaca').onchange=e=>{const x=cur(),v=veh.find(y=>y.placa===e.target.value);x.placa=e.target.value;if(v){x.tipo=v.tipo;if(v.piloto)x.piloto=v.piloto}save();viewRoute(id)};
+    $('#rPiloto').onchange=e=>{cur().piloto=e.target.value.trim();save();viewRoute(id)};
+    $('#rFecha').onchange=e=>{cur().fecha=e.target.value||todayStr();save()};
     const si=$('#scanIn');si.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();scanCode(r,si.value);si.value=''}};
     wireAddForm(r);
   }
@@ -959,6 +960,10 @@ app.addEventListener('click',async e=>{
   case 'scan-all':guiasRoute(r).forEach(x=>r.scan[x.k]=r.scan[x.k]||Date.now());save();viewRoute(r.id);break;
   case 'scan-clear':r.scan={};save();viewRoute(r.id);break;
   case 'start':{
+    // lo que se ve en pantalla manda
+    const pv=$('#rPlaca')?.value,iv=$('#rPiloto')?.value?.trim();
+    if(pv&&pv!==r.placa){const v=(S.vehicles||[]).find(x=>x.placa===pv);r.placa=pv;if(v)r.tipo=v.tipo}
+    if(iv&&iv!==r.piloto)r.piloto=iv;
     if(!r.placa){toast('Elige la placa del vehículo',1);$('#rPlaca').focus();break}
     if(!r.piloto){toast('Elige el piloto',1);$('#rPiloto').focus();break}
     const sp=scanProg(r);if(sp.t&&sp.n<sp.t&&!await ask('Faltan guías por escanear',`Escaneaste ${sp.n} de ${sp.t} guías. ¿Iniciar la ruta de todos modos?`,'Iniciar'))break;
@@ -1256,10 +1261,11 @@ async function sync(){
       s.ev={...(s.ev||{}),[k]:j.id};track();save(true);
     }
     // 2) subir cambios
-    const dirty=S.routes.filter(r=>r.dirty);
+    const dirty=S.routes.filter(r=>r.dirty),sent={};dirty.forEach(r=>sent[r.id]=r.upd);
     if(dirty.length||S.deleted.length||S.cfgDirty){
       const j=await api({a:'push',routes:[...dirty,...S.deleted.map(d=>({id:d.id,deleted:true,upd:d.upd}))],config:S.cfgDirty?{...cfgObj(),upd:S.cfgUpd}:null});
-      dirty.forEach(r=>{if(j.saved.includes(r.id))r.dirty=false});
+      // si la ruta cambió mientras se enviaba (p. ej. eligieron el piloto), sigue pendiente: no se pierde
+      dirty.forEach(r=>{if(j.saved.includes(r.id)&&r.upd===sent[r.id])r.dirty=false});
       S.deleted=S.deleted.filter(d=>!j.saved.includes(d.id));
       if(S.cfgDirty&&!j.cfgSaved)S.cfgUpd=0; // la hoja tiene una versión más nueva: se baja abajo
       S.cfgDirty=false;
