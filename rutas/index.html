@@ -1142,11 +1142,26 @@ async function connectTo(url,k){
   if(!k)throw new Error('Escribe la clave');
   let j;try{j=await api({a:'ping'},{url,k})}catch(e){throw new Error('No se pudo conectar: '+e.message)}
   const first=!connected()||SY.url!==url;
-  SY.url=url;SY.k=k;try{localStorage.setItem(SKEY,JSON.stringify(SY))}catch(e){}
   if(first){S.routes=S.routes.filter(r=>!(r.demo&&r.status==='Creada'));
+    // un viaje de este equipo con el mismo número que uno de la hoja recibe un número nuevo: así no se tapan
+    const cfg={url,k},srv={};(await api({a:'pull',since:0},cfg)).routes.forEach(x=>srv[x.id]=x);
+    for(const r of S.routes){const o=srv[r.id];
+      if(o&&!(!o.deleted&&o.stops&&o.stops[0]&&r.stops[0]&&o.stops[0].id===r.stops[0].id))await renameRoute(r,(await api({a:'next'},cfg)).id)}
+    S.deleted=[]} // lo borrado antes de conectarse nunca estuvo en la hoja
+  SY.url=url;SY.k=k;try{localStorage.setItem(SKEY,JSON.stringify(SY))}catch(e){}
+  if(first){
     S.routes.forEach(r=>{r.upd=r.upd||Date.now();r.dirty=true;snap[r.id]=routeJson(r)});S.since=0;
     S.cfgUpd=1;S.cfgDirty=true;save(true)} /* cfgUpd=1: si la hoja ya tiene vehículos/clientes, ganan los de la hoja */
   return j}
+async function renameRoute(r,nid){
+  const old=r.id,nk=k=>k&&k.startsWith(old+'/')?nid+k.slice(old.length):k;
+  for(const s of r.stops){
+    for(const k of[...(s.fotos||[]),s.firma].filter(Boolean)){if(nk(k)===k)continue;
+      try{const d=await evGet(k);if(d!=null){await evPut(nk(k),d);await evDel(k)}}catch(e){}}
+    if(s.fotos)s.fotos=s.fotos.map(nk);if(s.firma)s.firma=nk(s.firma);
+    if(s.ev){const e={};for(const[k,v]of Object.entries(s.ev))e[nk(k)]=v;s.ev=e}}
+  delete snap[old];r.id=nid;
+  const n=parseInt(nid.replace(/\D/g,''),10);if(n>=S.seq)S.seq=n+1}
 /* Enlace para pilotos: la URL y la clave van después de "#", que el navegador no envía a ningún servidor */
 const joinLink=()=>location.origin+location.pathname+'#conectar='+btoa(unescape(encodeURIComponent(JSON.stringify({u:SY.url,k:SY.k})))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 function joinFromHash(){
