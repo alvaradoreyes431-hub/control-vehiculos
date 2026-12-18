@@ -3,38 +3,60 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Rutas de entrega</title>
-<meta name="theme-color" content="#111111">
+<title>PRIMSA · Rutas de entrega</title>
+<meta name="theme-color" content="#081120">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@1,800;1,900&family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f1f1f1);--mut:light-dark(#646464,#9b9b9b);--line:light-dark(#e3e3e3,#2b2b2b);--card:light-dark(#f5f5f5,#181818);--mint:#b8f5d0;--ok:light-dark(#0b7a44,#8fe8b5);--bad:light-dark(#c4302b,#ff8f86);--warn:light-dark(#9a6200,#ffcf70)}
+:root{--route:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 640 320'><defs><filter id='g' x='-20%25' y='-20%25' width='140%25' height='140%25'><feGaussianBlur stdDeviation='5'/></filter><g id='p'><ellipse cy='10' rx='16' ry='5' fill='%23ff7a1a' opacity='.35'/><path d='M0-24c-8 0-13 6-13 13 0 10 13 22 13 22s13-12 13-22c0-7-5-13-13-13z' fill='%23ff7a1a'/><circle cy='-11' r='5' fill='%23fff'/></g></defs><g fill='%23163558' opacity='.9'><rect x='300' y='130' width='26' height='130'/><rect x='330' y='96' width='34' height='164'/><rect x='368' y='140' width='22' height='120'/><rect x='394' y='72' width='30' height='188'/><rect x='428' y='116' width='40' height='144'/><rect x='472' y='58' width='28' height='202'/><rect x='504' y='104' width='36' height='156'/><rect x='544' y='82' width='24' height='178'/><rect x='572' y='124' width='40' height='136'/><rect x='614' y='98' width='30' height='162'/></g><g fill='%232c5585' opacity='.7'><rect x='340' y='110' width='4' height='4'/><rect x='352' y='126' width='4' height='4'/><rect x='402' y='90' width='4' height='4'/><rect x='412' y='112' width='4' height='4'/><rect x='480' y='76' width='4' height='4'/><rect x='488' y='100' width='4' height='4'/><rect x='552' y='98' width='4' height='4'/><rect x='582' y='140' width='4' height='4'/></g><path d='M150 340C290 290 330 300 400 250S520 210 560 160 610 80 660 52M400 250C450 292 540 300 660 286' stroke='%23203f66' stroke-width='18' fill='none'/><g fill='none' stroke-linecap='round'><path d='M150 340C290 290 330 300 400 250S520 210 560 160 610 80 660 52M400 250C450 292 540 300 660 286' stroke='%23ff7a1a' stroke-width='9' opacity='.75' filter='url(%23g)'/><path d='M150 340C290 290 330 300 400 250S520 210 560 160 610 80 660 52M400 250C450 292 540 300 660 286' stroke='%23ff9a4d' stroke-width='3.5'/><path d='M150 340C290 290 330 300 400 250S520 210 560 160 610 80 660 52' stroke='%23fff' stroke-width='1.2' stroke-dasharray='6 9' opacity='.7'/></g><use href='%23p' x='400' y='250'/><use href='%23p' x='560' y='160'/><use href='%23p' x='530' y='296'/><use href='%23p' x='300' y='296'/><g transform='translate(470 86)'><rect y='4' width='64' height='42' rx='5' fill='%23f2f5fa'/><path d='M64 14h15l13 15v17H64z' fill='%23f2f5fa'/><path d='M67 18h10l10 12H67z' fill='%238fb0d4'/><rect y='32' width='92' height='4' fill='%23ff7a1a'/><text x='6' y='24' font-family='Arial' font-weight='900' font-style='italic' font-size='12' fill='%23ff7a1a'>PRIMSA</text><circle cx='17' cy='47' r='7' fill='%230b1626' stroke='%23cfd6e0' stroke-width='3'/><circle cx='76' cy='47' r='7' fill='%230b1626' stroke='%23cfd6e0' stroke-width='3'/></g></svg>")}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3,.num{font-family:"Space Grotesk",Inter,sans-serif;line-height:1.1;margin:0}
 h1{font-size:clamp(28px,6vw,42px)}h2{font-size:22px;margin:28px 0 12px}h3{font-size:19px;margin-bottom:8px}
 a{color:inherit}
-header{background:#111;color:#fff;position:sticky;top:0;z-index:1000}
+header{background:#081120;color:#fff;position:sticky;top:0;z-index:1000;border-bottom:2px solid #ff7a1a}
 header .in{max-width:1180px;margin:auto;padding:10px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 .brand{font:700 19px "Space Grotesk",sans-serif;display:flex;align-items:center;gap:8px;margin-right:auto}
-.brand i{width:14px;height:14px;background:var(--mint);border-radius:3px;display:inline-block}
+.brand b{font:italic 900 21px "Exo 2",sans-serif;color:#fff;letter-spacing:-.01em}
+.brand span{color:#ff9a4d;font-weight:500;font-size:16px}
 nav{display:flex;gap:4px;overflow-x:auto}
 .sync{display:flex;align-items:center;gap:6px;background:none;border:1px solid #444;color:#ddd;border-radius:99px;padding:0 12px;min-height:36px;font:500 13px Inter,sans-serif;cursor:pointer;white-space:nowrap}
 .sync i{width:9px;height:9px;border-radius:50%;background:#888}
 .sync.ok i{background:var(--mint)}.sync.busy i{background:#ffd27a}.sync.err i{background:#ff8f86}
 nav a{color:#ddd;text-decoration:none;padding:10px 12px;border-radius:8px;font-weight:500;white-space:nowrap}
-nav a.on{background:var(--mint);color:#111}
+nav a.on{background:#ff7a1a;color:#fff}
 main{max-width:1180px;margin:auto;padding:20px 16px 80px}
 .mut{color:var(--mut)}.err{color:var(--bad);font-weight:500;min-height:1em;margin:6px 0}
-.hero{background:var(--mint);color:#111;margin:-20px -16px 20px;padding:24px 16px}
-.hero .in{max-width:1180px;margin:auto}
-.hero .mut{color:#2f4a3a}
+.hero{--or:#ff7a1a;color:#fff;margin:-20px -16px 20px;padding:24px 16px 22px;position:relative;overflow:hidden;
+  background:linear-gradient(180deg,transparent 45%,rgba(8,17,32,.8) 88%),linear-gradient(90deg,rgba(8,17,32,.96) 0%,rgba(8,17,32,.82) 38%,rgba(8,17,32,.15) 75%),var(--route) right center/auto 100% no-repeat,radial-gradient(120% 140% at 85% 30%,#173a63 0%,#0d203a 45%,#081120 100%)}
+.hero .in{max-width:1180px;margin:auto;position:relative}
+.hero .mut,.hero a.mut{color:#b3c2d8}
+.hero .kpis{border-top-color:rgba(255,255,255,.35)}
+.hero .kpi small{color:#b3c2d8}
+.hero .btn:not(.ghost):not(.danger){background:var(--or)!important;border-color:var(--or)!important;color:#fff!important}
+.hero .btn.danger{color:#ff8f86;border-color:#ff8f86;background:rgba(8,17,32,.35)}
+.hero .btn.ghost{color:#fff;border-color:rgba(255,255,255,.75);background:rgba(8,17,32,.35)}
+.hero .badge{box-shadow:0 0 0 2px rgba(255,255,255,.15)}
+.cover{padding-top:30px;padding-bottom:26px}
+.logo{font:italic 900 clamp(44px,9vw,72px)/.9 "Exo 2","Space Grotesk",sans-serif;letter-spacing:-.01em;text-shadow:0 3px 18px rgba(0,0,0,.45);position:relative;display:inline-block;padding-bottom:8px}
+.logo::after{content:"";position:absolute;left:4%;right:-6%;bottom:0;height:5px;border-radius:9px;background:linear-gradient(90deg,transparent,var(--or) 18%,#ffb36b 60%,transparent);transform:skewX(-20deg)}
+.tagline{font:italic 800 clamp(15px,2.6vw,20px) "Exo 2",sans-serif;color:var(--or);letter-spacing:.02em;margin:6px 0 18px}
+.kicker{font:700 clamp(26px,5vw,40px)/1.05 "Space Grotesk",sans-serif;letter-spacing:.01em}
+.subk{color:#d5deea;margin:6px 0 12px;font-size:clamp(14px,2.4vw,17px)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.chips span{border:1.5px solid rgba(255,255,255,.55);border-radius:99px;padding:3px 12px;font:600 12px Inter,sans-serif;letter-spacing:.05em;text-transform:uppercase;background:rgba(8,17,32,.45)}
+.chips span:first-child{background:#fff;color:#0b1626;border-color:#fff}
+.ico{display:flex;gap:14px;margin-bottom:22px}
+.ico svg{width:26px;height:26px;stroke:var(--or);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 6px rgba(255,122,26,.45))}
+.cover h2{margin:0;white-space:nowrap;flex:1 0 auto}
+@media(max-width:600px){.hero{background:linear-gradient(180deg,rgba(8,17,32,.2) 0%,rgba(8,17,32,.45) 35%,rgba(8,17,32,.92) 62%),linear-gradient(90deg,rgba(8,17,32,.75) 20%,transparent 75%),var(--route) right -30px top -45px/auto 270px no-repeat,radial-gradient(140% 120% at 80% 10%,#173a63,#0d203a 50%,#081120)}
+  .ico{margin-bottom:18px}}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .sp{flex:1}
 .btn{font:600 15px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:10px;border:2px solid #111;background:#111;color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none}
 .btn.ghost{background:transparent;color:var(--ink);border-color:var(--ink)}
-.hero .btn.ghost{color:#111;border-color:#111}
 .btn.mint{background:var(--mint);color:#111;border-color:var(--mint)}
 .btn.sm{min-height:36px;padding:0 10px;font-size:14px}
 .btn.danger{background:transparent;color:var(--bad);border-color:var(--bad)}
@@ -111,7 +133,7 @@ details summary{cursor:pointer;font-weight:600;padding:8px 0}
 </head>
 <body>
 <header><div class="in">
-  <div class="brand"><i></i>Rutas de entrega</div>
+  <div class="brand"><b>PRIMSA</b><span>Rutas de entrega</span></div>
   <nav>
     <a href="#rutas" data-v="rutas">Rutas</a>
     <a href="#reporte" data-v="reporte">Reporte</a>
@@ -326,8 +348,20 @@ let qList='';
 function viewList(){
   const t=todayStr(),hoy=S.routes.filter(r=>r.fecha===t);
   const rs=[...S.routes].sort((a,b)=>(b.fecha+b.id).localeCompare(a.fecha+a.id)).filter(r=>!qList||norm(r.id+' '+r.placa+' '+r.piloto+' '+r.stops.map(s=>s.cliente+' '+s.docs.map(d=>d.doc).join(' ')).join(' ')).includes(norm(qList)));
-  app.innerHTML=`<section class="hero"><div class="in">
-    <div class="row"><h1 class="sp">Rutas de hoy</h1><button class="btn" data-act="new-route">+ Nueva ruta</button><button class="btn ghost" data-act="import">Importar ruta</button></div>
+  app.innerHTML=`<section class="hero cover"><div class="in">
+    <div class="logo">PRIMSA</div>
+    <div class="tagline">MÁS QUE REPUESTOS</div>
+    <div class="kicker">RUTAS DE ENTREGA</div>
+    <div class="subk">Gestión de rutas · Despacho · Logística</div>
+    <div class="chips"><span>Módulo de ruteros</span><span>Control en tiempo real</span></div>
+    <div class="ico" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>
+      <svg viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h6.5"/></svg>
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>
+      <svg viewBox="0 0 24 24"><path d="M2 6h12v10H2zM14 10h4l4 4v2h-8z"/><circle cx="6" cy="18" r="2"/><circle cx="17" cy="18" r="2"/></svg>
+      <svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M10 18h4M9 8h6M9 11h4"/></svg>
+    </div>
+    <div class="row"><h2 class="sp">Rutas de hoy</h2><button class="btn" data-act="new-route">+ Nueva ruta</button><button class="btn ghost" data-act="import">Importar ruta</button></div>
     <div class="kpis">
       <div class="kpi"><div class="num">${hoy.length}</div><small>rutas · ${fmtDate(t)}</small></div>
       <div class="kpi"><div class="num">${hoy.filter(r=>r.status==='En ruta').length}</div><small>en ruta ahora</small></div>
