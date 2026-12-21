@@ -308,7 +308,7 @@ function alertsFor(rs){const A=alertCfg(),now=Date.now(),out=[],add=(lvl,r,msg)=
   for(const r of rs){const who=`${r.id} · ${r.piloto||'sin piloto'}`;
     if(r.status==='En ruta'){
       if(tRuta(r)>A.horas*3600000)add('bad',r,`${who}: lleva ${dur(tRuta(r))} h en ruta (más de ${A.horas} h)`);
-      const lp=r.pos?r.pos.t:r.enRuta;if(now-lp>A.sinPosMin*60000)add('warn',r,`${who}: sin ubicación del piloto ${r.pos?ago(r.pos.t):'desde que salió'} (¿app cerrada o sin señal?)`);
+      const rp=posR(r),lp=rp?rp.t:r.enRuta;if(now-lp>A.sinPosMin*60000)add('warn',r,`${who}: sin ubicación del piloto ${rp?ago(rp.t):'desde que salió'} (¿app cerrada o sin señal?)`);
       if(r.fecha===todayStr())r.stops.forEach(s=>{const c=cliOf(s);if(s.status==='Pendiente'&&c.hFin&&hmNow()>c.hFin)add('warn',r,`${who}: ${s.cliente} recibe hasta las ${c.hFin} y sigue pendiente`)})}
     r.stops.forEach(s=>{
       if(s.coord&&hasC(s.coord)&&!s.coord.manual&&hasC(s)){const m=Math.round(hav(s,s.coord)*1000);if(m>A.distM)add('bad',r,`${who}: ${s.cliente} se marcó ${s.status.toLowerCase()} a ${m>=1000?fmtKm(m/1000)+' km':m+' m'} del cliente`)}
@@ -383,25 +383,41 @@ async function getPos(){
 let gpsWatch=null;
 function trackGps(on){
   if(!navigator.geolocation||!window.isSecureContext)return;
-  if(on&&gpsWatch==null)gpsWatch=navigator.geolocation.watchPosition(p=>{const n=posOf(p);if(!lastPos||Date.now()-lastPos.t>30000||n.acc<=lastPos.acc)lastPos=n;onPos(n)},()=>{},{enableHighAccuracy:true,maximumAge:30000,timeout:60000});
+  if(on&&gpsWatch==null)gpsWatch=navigator.geolocation.watchPosition(p=>{const n=posOf(p);if(!lastPos||Date.now()-lastPos.t>30000||n.acc<=lastPos.acc)lastPos=n;onPos(n)},()=>{},{enableHighAccuracy:true,maximumAge:5000,timeout:60000});
   if(!on&&gpsWatch!=null){navigator.geolocation.clearWatch(gpsWatch);gpsWatch=null}}
 /* Identificador de este teléfono: la ruta guarda qué teléfono la inició, y solo ese teléfono manda su ubicación */
 const DEV=(()=>{try{let d=localStorage.getItem('rutasDev');if(!d){d=uid();localStorage.setItem('rutasDev',d)}return d}catch(e){return'x'}})();
 const myRoutes=()=>S.routes.filter(r=>r.status==='En ruta'&&(r.dev?r.dev===DEV:isDriver()));
 /* Con la ruta en curso: la llegada al cliente se marca sola al estar a menos de 150 m,
-   y la ubicación del piloto se comparte con la oficina cada 3 minutos (mapa en vivo) */
-function onPos(p){if(p.acc>150)return;let ch=false;const now=Date.now();
+   y la ubicación queda en la ruta cada 3 minutos. Para el mapa en vivo se manda aparte, cada 15 segundos (sendPos) */
+let livePos=null;
+function onPos(p){if(p.acc>150)return;livePos=p;let ch=false;const now=Date.now();
   for(const r of myRoutes()){
     for(const s of r.stops)if(s.status==='Pendiente'&&!s.llegada&&hasC(s)&&hav(s,p)<0.15){s.llegada=now;s.llegadaAuto=true;ch=true;toast('Llegada registrada: '+s.cliente)}
-    if(!r.pos||now-r.pos.t>180000||hav(r.pos,p)>0.3){r.pos={lat:p.lat,lng:p.lng,acc:p.acc,t:now};ch=true}}
+    if(!r.pos||now-r.pos.t>180000){r.pos={lat:p.lat,lng:p.lng,acc:p.acc,t:now};ch=true}}
   if(ch){save();needRender=true}}
+let posBusy=false;
+async function sendPos(){
+  if(posBusy||document.hidden||!connected()||SY.venc||rolOfi())return;
+  const ids=myRoutes().map(r=>r.id);if(!ids.length)return;
+  posBusy=true;
+  try{
+    // con el vehículo parado el teléfono puede no avisar: se le pregunta
+    if(!livePos||Date.now()-livePos.t>20000)onPos(await getPos1(true,10000,10000));
+    const edad=livePos?Date.now()-livePos.t:Infinity;
+    if(edad<60000)await api({a:'pos',ids,lat:livePos.lat,lng:livePos.lng,acc:livePos.acc,edad})}
+  catch(e){} // sin señal o sin GPS: se intenta en 15 segundos
+  finally{posBusy=false}}
+/* Oficina: ubicaciones recibidas. Van aparte de la ruta para no marcarla como modificada. */
+let POS={};
+const posR=r=>{const v=POS[r.id];return v&&(!r.pos||v.t>r.pos.t)?v:r.pos};
 const freshPos=(ms=120000)=>lastPos&&Date.now()-lastPos.t<ms?lastPos:null;
 /* Solo el teléfono del piloto (el que inicia la ruta o registra entregas) sigue la ubicación; la oficina no */
 const setDriver=on=>{try{on?localStorage.setItem('rutasPiloto','1'):localStorage.removeItem('rutasPiloto')}catch(e){}};
 const isDriver=()=>{try{return localStorage.getItem('rutasPiloto')==='1'}catch(e){return false}};
 
 /* ============ router ============ */
-let map=null;
+let map=null,board=null,boardView=null; // board: marcadores del mapa en vivo; boardView: dónde lo dejó el usuario
 /* ============ usuarios: enlace de pilotos y enlace de oficina ============ */
 /* El enlace define el acceso. Cada piloto tiene el suyo: el servidor sabe quién es (SY.yo) y solo le manda sus rutas.
    Con el enlace antiguo, compartido, el piloto elige su nombre. Con la clave de oficina se ve todo (PIN opcional). */
@@ -464,6 +480,8 @@ function go(){
   if(!logged()){document.querySelectorAll('nav a').forEach(a=>a.classList.remove('on'));if(map){map.remove();map=null}viewLogin();return}
   if(!isOfi()&&(h==='ajustes'||h==='tablero')){location.hash='rutas';return}
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',h===a.dataset.v||(h.startsWith('ruta-')&&a.dataset.v==='rutas')));
+  if(map&&board?.moved)boardView={c:map.getCenter(),z:map.getZoom()};
+  board=null;if(h!=='tablero')boardView=null;
   if(map){map.remove();map=null}
   trackGps(isDriver()&&S.routes.some(x=>x.status==='En ruta'));
   if(h.startsWith('ruta-'))viewRoute(h.slice(5));
@@ -605,7 +623,7 @@ function timeline(r){
       [s.recibe?'recibe '+esc(s.recibe):'',s.motivo?esc(s.motivo):'',s.llegada?'servicio '+dur(s.entregado-s.llegada):''].filter(Boolean).join(' · '),s.status==='Entregado'?'ok':'no'])});
   if(r.finalizado)ev.push([r.finalizado,'Ruta finalizada',`KM ${fmtKm(r.kmEntrada)} · ${fmtKm(kmRec(r))} km en ${dur(tRuta(r))} h`,'fin']);
   ev.sort((a,b)=>a[0]-b[0]);
-  const pos=r.status==='En ruta'&&r.pos?`<p class="mut" style="font-size:14px;margin:8px 0 0">Última ubicación del piloto: ${fmtT(r.pos.t)} (${ago(r.pos.t)})</p>`:'';
+  const rp=posR(r),pos=r.status==='En ruta'&&rp?`<p class="mut" style="font-size:14px;margin:8px 0 0">Última ubicación del piloto: ${fmtT(rp.t)} (${ago(rp.t)})</p>`:'';
   return `<details class="card" open><summary><b>Seguimiento de horas</b></summary><ol class="tl">${ev.map(([t,a,b,c])=>`<li class="${c}"><b>${fmtT(t)}</b> ${a}${b?`<div class="mut">${b}</div>`:''}</li>`).join('')}</ol>${pos}</details>`}
 const ago=t=>{const m=Math.round((Date.now()-t)/60000);return m<1?'ahora':m<60?`hace ${m} min`:`hace ${Math.floor(m/60)} h ${m%60} min`};
 /* WhatsApp: números de Guatemala de 8 dígitos llevan el 502 */
@@ -1191,11 +1209,11 @@ app.addEventListener('click',async e=>{
 function viewBoard(){
   const t=todayStr(),hoy=S.routes.filter(r=>r.fecha===t),enr=S.routes.filter(r=>r.status==='En ruta');
   const vis=[...new Set([...hoy,...enr])],st=vis.flatMap(r=>r.stops);
-  const al=alertsFor(vis),cost=hoy.reduce((a,r)=>a+(costRoute(r)||0),0);
+  const cost=hoy.reduce((a,r)=>a+(costRoute(r)||0),0);
   const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
   const tEnt=avg(vis.flatMap(r=>r.stops.filter(s=>s.status==='Entregado'&&s.entregado&&r.enRuta).map(s=>s.entregado-r.enRuta)));
   const tSvc=avg(st.filter(s=>s.status==='Entregado'&&s.llegada&&s.entregado).map(s=>s.entregado-s.llegada));
-  app.innerHTML=`<section class="hero"><div class="in"><h1>Tablero del día</h1><p class="mut" style="margin:4px 0 0">${fmtDate(t)} · se actualiza solo cada 30 segundos</p>
+  app.innerHTML=`<section class="hero"><div class="in"><h1>Tablero del día</h1><p class="mut" style="margin:4px 0 0">${fmtDate(t)} · se actualiza solo cada 15 segundos</p>
     <div class="kpis">
       <div class="kpi"><div class="num">${hoy.length}</div><small>rutas hoy</small></div>
       <div class="kpi"><div class="num">${enr.length}</div><small>pilotos en ruta</small></div>
@@ -1207,10 +1225,9 @@ function viewBoard(){
       <div class="kpi"><div class="num">${fmtKm(hoy.reduce((a,r)=>a+(kmRec(r)||0),0))}</div><small>km recorridos</small></div>
       <div class="kpi"><div class="num" style="font-size:clamp(20px,3.6vw,30px)">${fmtMoney(cost)}</div><small>combustible (rutas finalizadas)</small></div>
     </div></div></section>
-  <h2>Alertas · ${al.length}</h2>
-  ${al.map(a=>`<a class="alert ${a.lvl==='bad'?'':'warn'}" href="#ruta-${esc(a.r.id)}" style="display:block;color:inherit;text-decoration:none">${esc(a.msg)}</a>`).join('')||'<p class="mut">Sin alertas por ahora.</p>'}
+  <div id="bAl"></div>
   <h2>Mapa en vivo</h2>
-  <p class="mut" style="margin-top:-6px;font-size:14px">Naranja: última ubicación de cada piloto (se envía cada 3 minutos mientras tiene la app abierta). Números: clientes pendientes.</p>
+  <p class="mut" style="margin-top:-6px;font-size:14px">Naranja: última ubicación de cada piloto (cada 15 segundos mientras tiene la app abierta en pantalla). Números: clientes pendientes.</p>
   <div id="map"></div>
   <h2>Seguimiento de rutas de hoy · ${vis.filter(r=>r.enRuta).length}</h2>
   <p class="mut" style="margin-top:-6px;font-size:14px">Debajo de cada ruta: la hora de llegada y de entrega en cada cliente.</p>
@@ -1218,24 +1235,44 @@ function viewBoard(){
   ${vis.filter(r=>r.enRuta).sort((a,b)=>(a.status==='En ruta'?0:1)-(b.status==='En ruta'?0:1)||(b.enRuta-a.enRuta)).map(r=>{const nx=r.stops.find(s=>s.status==='Pendiente'),mx=a=>a.length?Math.max(...a):null;
     const lleg=mx(r.stops.map(s=>s.llegada).filter(Boolean)),ent=mx(r.stops.filter(s=>s.status!=='Pendiente').map(s=>s.entregado).filter(Boolean));
     const det=r.stops.map((s,i)=>`<span style="white-space:nowrap">${i+1}. ${esc(s.cliente)}: ${s.llegada?'llegó '+fmtT(s.llegada):'sin llegada'}${s.entregado?` · ${s.status==='Entregado'?'entregó':'no entregado'} ${fmtT(s.entregado)}`:''}</span>`).join(' &nbsp;|&nbsp; ');
-    return `<tr><td><a href="#ruta-${esc(r.id)}">${esc(r.id)}</a></td><td>${esc(r.piloto)}</td><td>${esc(r.placa)}</td><td><span class="badge ${statusCls(r.status)}">${esc(r.status)}</span></td><td>${doneStops(r)}/${r.stops.length}</td><td>${nx?esc(nx.cliente)+(nx.llegada?' <span class="badge">llegó '+fmtT(nx.llegada)+'</span>':''):'—'}</td><td>${fmtT(r.enRuta)}</td><td>${fmtT(lleg)}</td><td>${fmtT(ent)}</td><td>${fmtT(r.finalizado)}</td><td>${dur(tRuta(r))} h</td><td>${r.status==='En ruta'&&r.pos?ago(r.pos.t):'—'}</td></tr>
+    return `<tr><td><a href="#ruta-${esc(r.id)}">${esc(r.id)}</a></td><td>${esc(r.piloto)}</td><td>${esc(r.placa)}</td><td><span class="badge ${statusCls(r.status)}">${esc(r.status)}</span></td><td>${doneStops(r)}/${r.stops.length}</td><td>${nx?esc(nx.cliente)+(nx.llegada?' <span class="badge">llegó '+fmtT(nx.llegada)+'</span>':''):'—'}</td><td>${fmtT(r.enRuta)}</td><td>${fmtT(lleg)}</td><td>${fmtT(ent)}</td><td>${fmtT(r.finalizado)}</td><td>${dur(tRuta(r))} h</td><td data-pos="${esc(r.id)}">—</td></tr>
     <tr><td colspan="12" class="mut" style="font-size:13px;padding-top:0">${det||'Sin clientes'}</td></tr>`}).join('')||'<tr><td colspan="12" class="mut">Ninguna ruta ha salido hoy.</td></tr>'}
   </tbody></table></div>
   <h2>Hoy por piloto</h2>
   ${perfTable(hoy)}`;
+  board={ids:vis.map(r=>r.id),drv:{},ll:[],moved:!!boardView};updBoard();
   const el=$('#map');
   if(!window.L){el.innerHTML='<p class="mut" style="padding:16px">El mapa necesita conexión a internet.</p>';el.style.height='auto';return}
   map=L.map(el,{scrollWheelZoom:false});
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
-  const ll=[];
+  const ll=board.ll,bd=board;
+  for(const ev of['pointerdown','keydown'])el.addEventListener(ev,()=>{bd.moved=true}); // si lo mueves, se queda donde lo dejaste
   if(hasC(S.base)){const b=[S.base.lat,S.base.lng];ll.push(b);L.marker(b,{icon:L.divIcon({className:'pin base',html:'B',iconSize:[30,30]})}).addTo(map).bindPopup(esc(S.base.name||'Bodega'))}
   enr.forEach(r=>{r.stops.forEach((s,i)=>{if(s.status!=='Pendiente'||!hasC(s))return;const p=[s.lat,s.lng];ll.push(p);
       L.marker(p,{icon:L.divIcon({className:'pin',html:String(i+1),iconSize:[30,30]})}).addTo(map).bindPopup(`<b>${esc(s.cliente)}</b><br>${esc(r.id)} · ${esc(r.piloto)}`)});
-    if(r.pos&&hasC(r.pos)){const p=[r.pos.lat,r.pos.lng];ll.push(p);
-      L.marker(p,{zIndexOffset:1000,icon:L.divIcon({className:'pin drv',html:esc(r.piloto||r.id),iconSize:null,iconAnchor:[16,15]})}).addTo(map).bindPopup(`<b>${esc(r.piloto)}</b> · ${esc(r.placa)}<br>${esc(r.id)} · ${doneStops(r)}/${r.stops.length} clientes<br>Ubicación ${ago(r.pos.t)}`)}});
-  if(!ll.length)map.setView([14.54,-91.68],10);else if(ll.length===1)map.setView(ll[0],14);else map.fitBounds(ll,{padding:[30,30]});
+  });
+  if(boardView)map.setView(boardView.c,boardView.z);
+  updBoard(true);
 }
-/* Rendimiento por piloto: entregas, efectividad, km, horas, combustible */
+/* Lo que cambia cada 15 segundos en el tablero, sin volver a dibujarlo: alertas, marcadores de pilotos y su hora */
+function updBoard(first){
+  if(!board)return;
+  const vis=S.routes.filter(r=>board.ids.includes(r.id)),al=alertsFor(vis),box=$('#bAl');
+  const html=`<h2>Alertas · ${al.length}</h2>${al.map(a=>`<a class="alert ${a.lvl==='bad'?'':'warn'}" href="#ruta-${esc(a.r.id)}" style="display:block;color:inherit;text-decoration:none">${esc(a.msg)}</a>`).join('')||'<p class="mut">Sin alertas por ahora.</p>'}`;
+  if(box&&board.al!==html){board.al=html;box.innerHTML=html}
+  const pts=[];
+  for(const r of vis){const p=r.status==='En ruta'?posR(r):null,td=app.querySelector(`[data-pos="${r.id}"]`);
+    if(td)td.textContent=p?ago(p.t):'—';
+    if(!map||!hasC(p))continue;
+    const ll=[p.lat,p.lng],pop=`<b>${esc(r.piloto)}</b> · ${esc(r.placa)}<br>${esc(r.id)} · ${doneStops(r)}/${r.stops.length} clientes<br>Ubicación ${ago(p.t)}`;pts.push(ll);
+    const m=board.drv[r.id];
+    if(m)m.setLatLng(ll).setPopupContent(pop);
+    else board.drv[r.id]=L.marker(ll,{zIndexOffset:1000,icon:L.divIcon({className:'pin drv',html:esc(r.piloto||r.id),iconSize:null,iconAnchor:[16,15]})}).addTo(map).bindPopup(pop)}
+  if(!map||board.moved)return;
+  if(!first&&pts.every(p=>map.getBounds().contains(p)))return; // solo se reacomoda si un piloto se sale de la vista
+  const all=[...board.ll,...pts];
+  if(!all.length)map.setView([14.54,-91.68],10);else if(all.length===1)map.setView(all[0],14);else map.fitBounds(all,{padding:[30,30]});
+}/* Rendimiento por piloto: entregas, efectividad, km, horas, combustible */
 function perfTable(rs){
   const P={};rs.forEach(r=>{const k=r.piloto||'(sin piloto)',o=P[k]=P[k]||{p:k,rutas:0,cli:0,ent:0,no:0,paq:0,km:0,ms:0,svc:0,nsvc:0,te:0,nte:0,gal:0,cost:0};
     o.rutas++;o.cli+=r.stops.length;o.paq+=paqRoute(r);o.km+=kmRec(r)||0;if(r.finalizado)o.ms+=tRuta(r);o.gal+=galRoute(r)||0;o.cost+=costRoute(r)||0;
@@ -1615,9 +1652,10 @@ async function sync(){
       // clientes: se unen (ningún equipo pierde los clientes que aprendió)
       let extra=false;for(const[k,v]of Object.entries(mine)){const o=S.clients[k];if(!o){S.clients[k]=v;extra=true}else if(o.lat==null&&v.lat!=null){o.lat=v.lat;o.lng=v.lng;extra=true}}
       S.cfgUpd=upd;snapCfg=JSON.stringify(cfgObj());if(extra){S.cfgUpd=Date.now();S.cfgDirty=true;snapCfg=JSON.stringify(cfgObj());again=true}needRender=true}
+    if(isObj(p.pos)){POS={};for(const[k,v]of Object.entries(p.pos))if(isObj(v)&&hasC(cleanNums(v,['lat','lng','acc','t'])))POS[k]=v}
     if(p.rol)setRol(p);S.since=p.now;save(true);setSync('ok');
   }catch(e){if(/^Clave incorrecta/.test(e.message)&&!SY.venc){SY.venc=true;try{localStorage.setItem(SKEY,JSON.stringify(SY))}catch(x){}needRender=true}setSync('err',e.message)}
-  finally{busy=false;updSyncBadge();softRender();if(again){again=false;setTimeout(sync,300)}}
+  finally{busy=false;updSyncBadge();softRender();updBoard();if(again){again=false;setTimeout(sync,300)}}
 }
 function softRender(){
   if(!needRender)return;
@@ -1627,7 +1665,8 @@ function softRender(){
 $('#syncB').onclick=()=>{if(connected())sync();else location.hash='ajustes'};
 addEventListener('online',()=>sync());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
-setInterval(()=>{if(!document.hidden)sync()},30000);
+/* Cada 30 segundos; con el tablero abierto, y para la ubicación del piloto en ruta, cada 15 */
+let tick=0;setInterval(()=>{if(document.hidden)return;tick++;sendPos();if(!busy&&(board||tick%2===0))sync()},15000);
 setInterval(softRender,4000);
 
 /* reloj en vivo */
