@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>PRIMSA · Entregas para ventas</title>
+<meta name="theme-color" content="#081120">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:ital,wght@1,900&family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f1f1f1);--mut:light-dark(#646464,#9b9b9b);--line:light-dark(#e3e3e3,#2b2b2b);--card:light-dark(#f5f5f5,#181818);--bad:light-dark(#c4302b,#ff8f86);--or:#ff7a1a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h3{font-family:"Space Grotesk",Inter,sans-serif;line-height:1.15;margin:0}h1{font-size:clamp(26px,5vw,38px)}h3{font-size:19px}
+header{background:#081120;color:#fff;border-bottom:2px solid var(--or)}
+header div{max-width:1280px;margin:auto;padding:12px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header b{font:italic 900 22px "Exo 2",sans-serif}header .t{color:#ff9a4d;font-weight:500;margin-right:auto}
+#sy{font-size:13px;color:#d5deea}#sy.err{color:#ff8f86}
+main{max-width:1280px;margin:auto;padding:22px 16px 80px}
+.mut{color:var(--mut)}.err{color:var(--bad);font-weight:500}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-top:16px}
+button,.btn{font:600 14px Inter,sans-serif;min-height:42px;padding:0 14px;border-radius:10px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--or);border-color:var(--or);color:#1a0c00}
+:focus-visible{outline:3px solid #3a86ff;outline-offset:2px}
+input{font:16px Inter,sans-serif;padding:8px 12px;border:1.5px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);width:100%;min-height:42px}
+label{font-size:13px;font-weight:500;color:var(--mut)}#q{flex:1 1 260px}
+.scroll{overflow-x:auto;margin-top:16px}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);white-space:nowrap;font-variant-numeric:tabular-nums}
+th{font-weight:600;color:var(--mut)}td.w{white-space:normal;min-width:180px}
+td button{min-height:34px;padding:0 10px;font-size:13px}
+.b{display:inline-block;font-size:13px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--line)}
+.b.ok{background:#b8f5d0;color:#0a3a20}.b.go{background:#ffe08a;color:#3d2a00}.b.no{background:#ffd0cc;color:#6d100b}
+dialog{border:0;border-radius:16px;padding:0;width:min(620px,96vw);max-height:94vh;background:var(--bg);color:var(--ink)}dialog::backdrop{background:#000a}
+dialog>div{padding:20px;display:grid;gap:12px}dialog img{max-width:100%;border-radius:10px;display:block}
+dialog img.f{background:#fff;border:1px solid var(--line);max-height:190px}dialog button{justify-self:end}
+#con{max-width:560px;display:grid;gap:12px}
+[hidden]{display:none!important}
+@media(max-width:700px){thead{display:none}tr{display:grid;background:var(--card);border-radius:14px;padding:12px 14px;margin-bottom:10px}
+ td,td.w{display:grid;grid-template-columns:8.5em 1fr;border:0;padding:3px 0;white-space:normal;justify-items:start}td::before{content:attr(data-l);color:var(--mut)}
+ td.v{display:none}td.c{order:-2;display:block;font-weight:600;font-size:16px}td.c::before{content:none}td.e{order:-1}}
+</style>
+</head>
+<body>
+<header><div><b>PRIMSA</b><span class="t">Entregas · Ventas</span><span id="sy" role="status"></span></div></header>
+<main>
+  <form id="con" hidden autocomplete="off"><h1>Conecta este equipo</h1><p id="conT" class="mut" style="margin:0"></p>
+    <label>Enlace de ventas<input id="conL" placeholder="https://…#ventas=…" autocapitalize="off" spellcheck="false"></label><p class="err" id="conE" style="margin:0"></p><button>Conectar</button></form>
+  <section id="ver" hidden>
+    <h1>Cómo van las entregas</h1>
+    <p class="mut" style="margin:6px 0 0">Se actualiza solo cada 30 segundos.</p>
+    <div class="row" id="dias"><button data-d="0">Hoy</button><button data-d="1">Ayer</button><button data-d="7">Últimos 7 días</button>
+      <label>Desde<input type="date" id="fD"></label><label>Hasta<input type="date" id="fH"></label></div>
+    <div class="row"><input id="q" type="search" placeholder="Buscar cliente, código, documento o guía" aria-label="Buscar"></div>
+    <div class="row" id="est"></div>
+    <div class="scroll" id="tab"><p class="mut">Cargando…</p></div>
+  </section>
+</main>
+<dialog id="dlg"></dialog>
+<script>
+{
+/* Página de solo lectura para ventas. El servidor ya manda los datos sin placa, vehículo, kilometraje ni ubicación. */
+const $=s=>document.querySelector(s),KEY='rutasVentas',dlg=$('#dlg');
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad=n=>String(n).padStart(2,'0'),dia=(n=0)=>{const d=new Date();d.setDate(d.getDate()-n);return`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`};
+const hora=t=>t?new Date(t).toLocaleTimeString('es-GT',{hour:'2-digit',minute:'2-digit',hour12:false}):'—';
+const dur=ms=>ms>0?`${Math.floor(ms/36e5)}:${pad(Math.floor(ms/6e4)%60)}`:ms===0?'0:00':'—';
+const plano=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+let C=null;try{C=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+let rango=0,est='',rutas=[],firma='',busy=false,otra=false; // rango: 0 hoy, 1 ayer, 7 últimos 7 días, null fechas elegidas
+const ev=new Map();
+
+async function api(b,c=C){const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),45000);
+  try{const r=await fetch(c.u,{method:'POST',body:JSON.stringify({...b,k:c.k}),signal:ctl.signal});const j=await r.json();if(!j.ok)throw new Error(j.error||'Error del servidor');return j}
+  finally{clearTimeout(t)}}
+function leerEnlace(t){const m=String(t).match(/#ventas=([\w-]+)/);if(!m)return null;
+  try{const d=JSON.parse(atob(m[1].replace(/-/g,'+').replace(/_/g,'/')));return/^https:\/\/script\.google\.com\/[\w\/-]+$/.test(d.u)&&d.k?{u:d.u,k:String(d.k)}:null}catch(e){return null}}
+function pedirEnlace(t){$('#con').hidden=false;$('#ver').hidden=true;$('#conT').textContent=t;$('#sy').textContent=''}
+function conectar(c){C=c;rutas=[];firma='';try{localStorage.setItem(KEY,JSON.stringify(c))}catch(e){}$('#con').hidden=true;$('#ver').hidden=false;cargar()}
+$('#con').onsubmit=e=>{e.preventDefault();const c=leerEnlace($('#conL').value);if(!c){$('#conE').textContent='Ese no es el enlace de ventas. Debe tener “#ventas=”.';return}$('#conE').textContent='';$('#conL').value='';conectar(c)};
+function desdeEnlace(){if(!/^#ventas=/.test(location.hash))return false;const c=leerEnlace(location.hash);
+  history.replaceState(null,'',location.pathname); // la clave no queda en la barra ni en el historial
+  if(c)conectar(c);else pedirEnlace('El enlace está incompleto. Pide que te lo manden de nuevo.');return true}
+addEventListener('hashchange',desdeEnlace);
+
+async function cargar(){
+  if(!C)return;if(busy){otra=true;return}busy=true;
+  if(rango!=null){$('#fD').value=dia(rango===7?6:rango);$('#fH').value=dia(rango===1?1:0)}
+  document.querySelectorAll('#dias button').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.d===rango));
+  const pide=C;
+  try{const j=await api({a:'ventas',desde:$('#fD').value,hasta:$('#fH').value});
+    if(pide===C&&!otra){const f=JSON.stringify(j.rutas);if(f!==firma){firma=f;rutas=j.rutas;pintar()}
+      $('#sy').className='';$('#sy').textContent='Actualizado '+hora(Date.now())}}
+  catch(e){if(pide===C){if(/^Clave incorrecta/.test(e.message)){C=null;rutas=[];ev.clear();$('#tab').innerHTML='';try{localStorage.removeItem(KEY)}catch(x){}dlg.close();pedirEnlace('Este enlace ya no sirve. Pide a la oficina el enlace nuevo y pégalo aquí.')}
+    else{$('#sy').className='err';$('#sy').textContent='Sin conexión · se reintenta solo';if(!firma)$('#tab').innerHTML='<p class="mut">No se pudo cargar. Revisa tu internet.</p>'}}}
+  finally{busy=false;if(otra){otra=false;cargar()}}}
+
+/* Estado de cada entrega: el de la hoja, y si sigue pendiente, en qué va */
+const estado=(r,s)=>s.estado==='Entregado'?['ent','Entregado','ok']:s.estado==='No entregado'?['no','No entregado','no']:r.estado==='Creada'?['por','Por salir','']:['cam',s.llegada?'En el cliente':'En camino','go'];
+const GRUPOS=[['','Todos'],['ent','Entregados'],['cam','En camino'],['por','Por salir'],['no','No entregados']];
+function pintar(){
+  const q=plano($('#q').value.trim()),filas=[];
+  rutas.forEach((r,i)=>r.stops.forEach((s,k)=>s.docs.forEach(d=>{if(!q||plano([s.cliente,s.codigo,d.doc,d.guias,r.id].join(' ')).includes(q))filas.push({r,s,d,e:estado(r,s),x:i+'-'+k})})));
+  $('#est').innerHTML=GRUPOS.map(([k,t])=>`<button data-e="${k}" aria-pressed="${k===est}">${t} · ${filas.filter(f=>!k||f.e[0]===k).length}</button>`).join('');
+  const ver=filas.filter(f=>!est||f.e[0]===est),caja=$('#tab'),x=caja.scrollLeft;
+  const col=[['Fecha',f=>esc(f.r.fecha.split('-').reverse().join('/'))],['Viaje',f=>esc(f.r.id)],['Documento',f=>esc(f.d.doc)],['Cliente',f=>esc(f.s.cliente),'c w'],
+    ['Estado',f=>`<span class="b ${f.e[2]}">${f.e[1]}</span>`,'e'],['Evidencia',f=>{const n=f.s.fotos.length+(f.s.firma?1:0);return n?`<button data-x="${f.x}">Ver evidencia</button>`:f.s.faltan?'Subiendo…':''}],
+    ['Paquetes',f=>esc(f.d.paq)],['Guías',f=>esc(f.d.guias)],['En ruta',f=>hora(f.r.salida)],['Llegada',f=>hora(f.s.llegada)],['Entregado',f=>hora(f.s.estado==='Entregado'?f.s.hora:null)],['Finalizado',f=>hora(f.r.fin)],
+    ['Tiempo de entrega',f=>f.s.estado==='Entregado'&&f.r.salida?dur(f.s.hora-f.r.salida):'—'],['Tiempo en ruta',f=>f.r.fin&&f.r.salida?dur(f.r.fin-f.r.salida):'—'],['Tiempo de servicio',f=>f.s.llegada&&f.s.hora?dur(f.s.hora-f.s.llegada):'—'],
+    ['Piloto',f=>esc(f.r.piloto)],['Recibe',f=>esc(f.s.recibe)],['Observaciones',f=>esc([f.s.nota,f.s.reprog&&'Reprogramado en '+f.s.reprog].filter(Boolean).join(' · ')),'w'],['Código cliente',f=>esc(f.s.codigo)],['Peso total',f=>esc(f.d.total)]];
+  caja.innerHTML=ver.length?`<table><thead><tr>${col.map(c=>`<th>${c[0]}</th>`).join('')}</tr></thead><tbody>${ver.map(f=>`<tr>${col.map(c=>{const v=c[1](f);return`<td data-l="${c[0]}" class="${c[2]||''}${v===''||v==='—'?' v':''}">${v}</td>`}).join('')}</tr>`).join('')}</tbody></table>`
+    :`<p class="mut">${filas.length||q?'Ninguna entrega con ese filtro.':'No hay entregas en estas fechas.'}</p>`;
+  caja.scrollLeft=x}
+
+async function evidencia(r,s){
+  dlg.innerHTML=`<div><h3>${esc(s.cliente)}</h3><p class="mut" style="margin:0">${esc(r.id)} · ${esc(s.docs.map(d=>d.doc).join(', '))}<br>${esc(s.estado)} ${hora(s.hora)}${s.recibe?' · recibe '+esc(s.recibe):''}${s.nota?'<br>'+esc(s.nota):''}</p>
+    ${s.fotos.map((id,i)=>`<div data-i="${esc(id)}" data-t="Foto ${i+1}"><p class="mut">Cargando foto ${i+1}…</p></div>`).join('')}${s.firma?`<div data-i="${esc(s.firma)}" data-t="Firma"><p class="mut">Cargando firma…</p></div>`:''}
+    ${s.faltan?`<p class="mut" style="margin:0">Faltan ${s.faltan} por subir desde el teléfono del piloto.</p>`:''}<button>Cerrar</button></div>`;
+  dlg.querySelector('button').onclick=()=>dlg.close();dlg.showModal();
+  await Promise.all([...dlg.querySelectorAll('[data-i]')].map(async c=>{const id=c.dataset.i,t=c.dataset.t;
+    try{if(!ev.has(id))ev.set(id,(await api({a:'ev',id})).data);const d=ev.get(id);if(!/^data:image\/(png|jpeg|webp);base64,[\w+\/=]+$/.test(d))throw 0;
+      const m=new Image();m.src=d;m.alt=t;if(t==='Firma'){m.className='f';c.innerHTML='<p class="mut" style="margin:0 0 4px">Firma</p>';c.append(m)}else c.replaceChildren(m)}
+    catch(e){c.innerHTML=`<p class="err">${esc(t)}: no se pudo cargar. Cierra y vuelve a abrir.</p>`}}))}
+dlg.onclick=e=>{if(e.target===dlg)dlg.close()};
+
+$('#tab').onclick=e=>{const b=e.target.closest('[data-x]');if(b){const[i,k]=b.dataset.x.split('-');evidencia(rutas[i],rutas[i].stops[k])}};
+$('#est').onclick=e=>{const b=e.target.closest('[data-e]');if(b){est=b.dataset.e;pintar()}};
+$('#dias').onclick=e=>{const b=e.target.closest('[data-d]');if(b){rango=+b.dataset.d;cargar()}};
+$('#fD').onchange=$('#fH').onchange=()=>{rango=null;cargar()};
+$('#q').oninput=pintar;
+setInterval(()=>{if(!document.hidden)cargar()},30000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)cargar()});
+if(!desdeEnlace()){if(C&&C.u&&C.k)conectar(C);else pedirEnlace('Abre el enlace que te mandó la oficina, o cópialo y pégalo aquí.')}
+}
+</script>
+</body>
+</html>

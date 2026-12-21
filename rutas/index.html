@@ -1460,7 +1460,8 @@ function viewSettings(){
   <div class="card">
     <p style="margin-top:0">Cada piloto tiene <b>su propio enlace</b>: al abrirlo, la app ya sabe quién es y la hoja solo le manda <b>sus rutas</b>. Manda cada enlace solo a su dueño. Si pierde el teléfono o lo comparte, pulsa <b>Renovar</b>: el enlace anterior deja de servir. Al quitar un piloto de la lista también pierde el acceso.</p>
     <div class="row"><b class="sp">Oficina</b><span class="mut">${pinOn()?'PIN activo ✓':'Sin PIN: quien tenga el enlace de oficina entra directo'}</span><button class="btn sm" data-pin="__ofi">${pinOn()?'Cambiar PIN':'Activar PIN de oficina'}</button>${pinOn()?'<button class="btn danger sm" id="pinOff">Quitar PIN</button>':''}</div>
-    ${isOfi()?`<table class="stack" style="margin-top:10px"><thead><tr><th>Piloto</th><th></th></tr></thead><tbody>
+    ${isOfi()?`<div class="row" style="margin-top:10px"><b class="sp">Ventas</b><span class="mut">Solo ve las entregas y su evidencia: sin placa, vehículo, kilometraje ni ubicación</span><button class="link" id="lvC">Copiar enlace</button><button class="link" id="lvR">Renovar</button></div>
+    <table class="stack" style="margin-top:10px"><thead><tr><th>Piloto</th><th></th></tr></thead><tbody>
     ${S.pilots.map(p=>`<tr><td>${esc(p)}</td><td class="r"><button class="link" data-lk="${esc(p)}">Copiar enlace</button> &nbsp;<button class="link" data-rn="${esc(p)}">Renovar</button></td></tr>`).join('')}
     </tbody></table>
     <div class="row" style="margin-top:12px"><span class="sp">${SY.comp?'El <b>enlace antiguo</b>, el mismo para todos, sigue activo: con él se descargan las rutas de todos. Apágalo cuando cada piloto ya haya abierto el suyo.':'Enlace antiguo apagado ✓ Solo funcionan los enlaces personales.'}</span><button class="btn ${SY.comp?'':'ghost'} sm" id="compB">${SY.comp?'Apagar enlace antiguo':'Volver a activarlo'}</button></div>`:''}
@@ -1520,6 +1521,10 @@ function viewSettings(){
   const enlacePiloto=async(n,renovar)=>{try{await sync();const j=await api({a:'claves',nombres:[n],...(renovar?{renovar:n}:{})});await copiar(joinLink(j.claves[0][1]),(renovar?'Enlace nuevo de ':'Enlace de ')+n+' copiado')}catch(e){toast(e.message,1)}};
   app.querySelectorAll('[data-lk]').forEach(b=>b.onclick=()=>enlacePiloto(b.dataset.lk));
   app.querySelectorAll('[data-rn]').forEach(b=>b.onclick=async()=>{const n=b.dataset.rn;if(await ask('Renovar enlace',`El enlace actual de ${n} dejará de servir y su teléfono pedirá el nuevo. Lo que tenga sin subir se conserva.`,'Renovar',1))enlacePiloto(n,true)});
+  const enlaceVentas=async renovarVentas=>{try{const j=await api({a:'claves',nombres:[],renovarVentas});if(!j.ventas)throw new Error('El servidor aún no tiene el acceso de ventas');
+    await copiar(new URL('ventas.html',location.href.split('#')[0]).href+'#ventas='+btoa(JSON.stringify({u:SY.url,k:j.ventas})).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''),'Enlace de ventas copiado')}catch(e){toast(e.message,1)}};
+  $('#lvC')&&($('#lvC').onclick=()=>enlaceVentas(false));
+  $('#lvR')&&($('#lvR').onclick=async()=>{if(await ask('Renovar enlace de ventas','El enlace actual de ventas dejará de servir y habrá que mandar el nuevo.','Renovar',1))enlaceVentas(true)});
   $('#compB')&&($('#compB').onclick=async()=>{const on=!SY.comp;
     if(!on&&!await ask('Apagar enlace antiguo','Los teléfonos que sigan con el enlace antiguo pedirán el enlace personal de su piloto. Lo que tengan sin subir se conserva y sube al abrirlo.','Apagar',1))return;
     try{const j=await api({a:'compartida',on});SY.comp=j.compartida;try{localStorage.setItem(SKEY,JSON.stringify(SY))}catch(e){}toast(on?'Enlace antiguo activado':'Enlace antiguo apagado');keepY()}catch(e){toast(e.message,1)}});
