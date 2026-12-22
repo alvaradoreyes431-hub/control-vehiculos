@@ -130,6 +130,9 @@ details summary{cursor:pointer;font-weight:600;padding:8px 0}
 .tl li{position:relative;padding:4px 0 8px}.tl li::before{content:"";position:absolute;left:-26px;top:9px;width:13px;height:13px;border-radius:50%;background:var(--mut);border:2px solid var(--bg)}
 .tl li.go::before{background:#ff7a1a}.tl li.arr::before{background:#e0a800}.tl li.ok::before{background:var(--ok)}.tl li.no::before{background:var(--bad)}.tl li.fin::before{background:var(--ink)}
 .alert{border-left:5px solid var(--bad);padding:10px 14px;background:var(--card);border-radius:10px;margin-bottom:8px}.alert.warn{border-left-color:#e0a800}
+.pin.drv.off{opacity:.75;filter:grayscale(.7)}
+.mch{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.mch button{display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:0 14px;border-radius:99px;border:2px solid var(--line);background:var(--card);color:var(--ink);font:600 14px Inter,sans-serif;cursor:pointer}.mch button[aria-pressed=true]{border-color:#ff7a1a}.mch i{width:12px;height:12px;border-radius:50%}
+#mapBox #map{margin-top:0;height:min(62vh,560px)}#mapT iframe{display:block;width:100%;height:min(62vh,560px);border:0;border-radius:14px;margin-bottom:10px}
 .pin.drv{background:#ff7a1a;width:auto!important;min-width:30px;padding:0 8px;border-radius:99px;white-space:nowrap;font-size:12px}
 .kv td:first-child{color:var(--mut);white-space:nowrap;width:1%;padding-inline-end:12px}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:8px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:2px 0;padding-inline-start:7.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7em;margin-inline-start:-7.5em;color:var(--mut)}.stack td:empty{display:none}.stack tfoot td::before{content:none}.stack tfoot td{padding-inline-start:0}}
@@ -213,6 +216,7 @@ function cleanRoute(r){
   for(const k of['placa','tipo','piloto'])r[k]=r[k]==null?'':String(r[k]);
   cleanNums(r,['enRuta','finalizado','kmSalida','kmEntrada','upd']);
   r.scan=isObj(r.scan)?r.scan:{};if(r.pos)r.pos=isObj(r.pos)?cleanNums(r.pos,['lat','lng','acc','t']):null;
+  if('track' in r&&!(typeof r.track==='string'&&/^[?-~]{1,8000}$/.test(r.track)))delete r.track;
   r.stops=(Array.isArray(r.stops)?r.stops:[]).filter(isObj);
   for(const s of r.stops){s.id=String(s.id||'').replace(/[^\w-]/g,'');
     if(!['Pendiente','Entregado','No entregado'].includes(s.status))s.status='Pendiente';
@@ -379,45 +383,97 @@ async function getPos(){
     try{lastPos=await getPos1(false,15000,120000);return lastPos}
     catch(e2){if(e2&&e2.code===1)throw new Error(await deniedWhy());
       throw new Error('No se pudo obtener la ubicación. Revisa que la ubicación del teléfono esté encendida.')}}}
-/* Seguimiento en segundo plano mientras hay una ruta en curso: así la entrega ya tiene la coordenada lista */
-let gpsWatch=null;
+/* Seguimiento mientras hay una ruta en curso: así la entrega ya tiene la coordenada lista */
+let gpsWatch=null,gpsErr='';
 function trackGps(on){
   if(!navigator.geolocation||!window.isSecureContext)return;
-  if(on&&gpsWatch==null)gpsWatch=navigator.geolocation.watchPosition(p=>{const n=posOf(p);if(!lastPos||Date.now()-lastPos.t>30000||n.acc<=lastPos.acc)lastPos=n;onPos(n)},()=>{},{enableHighAccuracy:true,maximumAge:5000,timeout:60000});
+  if(on&&gpsWatch==null)gpsWatch=navigator.geolocation.watchPosition(p=>{gpsErr='';const n=posOf(p);if(!lastPos||Date.now()-lastPos.t>30000||n.acc<=lastPos.acc)lastPos=n;onPos(n)},e=>{gpsErr=e&&e.code===1?'gps':''},{enableHighAccuracy:true,maximumAge:3000,timeout:60000});
   if(!on&&gpsWatch!=null){navigator.geolocation.clearWatch(gpsWatch);gpsWatch=null}}
-/* Identificador de este teléfono: la ruta guarda qué teléfono la inició, y solo ese teléfono manda su ubicación */
+/* Identificador de este teléfono: la ruta guarda qué teléfono la inició */
 const DEV=(()=>{try{let d=localStorage.getItem('rutasDev');if(!d){d=uid();localStorage.setItem('rutasDev',d)}return d}catch(e){return'x'}})();
-const myRoutes=()=>S.routes.filter(r=>r.status==='En ruta'&&(r.dev?r.dev===DEV:isDriver()));
-/* Con la ruta en curso: la llegada al cliente se marca sola al estar a menos de 150 m,
-   y la ubicación queda en la ruta cada 3 minutos. Para el mapa en vivo se manda aparte, cada 15 segundos (sendPos) */
-let livePos=null;
-function onPos(p){if(p.acc>150)return;livePos=p;let ch=false;const now=Date.now();
-  for(const r of myRoutes()){
+/* Rutas cuya ubicación manda este equipo: las que inició, y con enlace personal todas las suyas (aunque las haya iniciado
+   la oficina u otro navegador). Una computadora de oficina no manda ubicación; un teléfono con enlace de oficina, sí. */
+const tactil=()=>{try{return matchMedia('(pointer:coarse)').matches}catch(e){return false}};
+const myRoutes=()=>S.routes.filter(r=>r.status==='En ruta'&&(rolOfi()?r.dev===DEV&&tactil():(!!SY.yo&&r.piloto===SY.yo)||(r.dev?r.dev===DEV:isDriver())));
+/* Recorrido de la ruta: puntos cada 20 m o más, simplificados y comprimidos en un texto corto (r.track) */
+function encTrack(ps){let a=0,b=0,o='';const w=v=>{v=v<0?~(v<<1):v<<1;while(v>=32){o+=String.fromCharCode((32|v&31)+63);v>>=5}o+=String.fromCharCode(v+63)};
+  for(const p of ps){const x=Math.round(p.lat*1e5),y=Math.round(p.lng*1e5);w(x-a);w(y-b);a=x;b=y}return o}
+function decTrack(s){const o=[];let i=0,a=0,b=0;const g=()=>{let r=0,h=0,c;do{c=s.charCodeAt(i++)-63;r|=(c&31)<<h;h+=5}while(c>=32&&i<s.length);return r&1?~(r>>1):r>>1};
+  while(i<s.length){a+=g();b+=g();if(Math.abs(a)<=9e6&&Math.abs(b)<=18e6)o.push({lat:a/1e5,lng:b/1e5})}return o}
+function simplify(ps,max=250){
+  const dist=(p,a,b)=>{const k=Math.cos(a.lat*Math.PI/180),x=(b.lng-a.lng)*k,y=b.lat-a.lat,u=(p.lng-a.lng)*k,v=p.lat-a.lat,l=x*x+y*y,t=l?Math.max(0,Math.min(1,(u*x+v*y)/l)):0;return Math.hypot(u-t*x,v-t*y)*111320};
+  for(let eps=8;ps.length>max;eps*=1.6){const keep=new Set([0,ps.length-1]),st=[[0,ps.length-1]];
+    while(st.length){const[a,b]=st.pop();let m=0,k=-1;for(let i=a+1;i<b;i++){const d=dist(ps[i],ps[a],ps[b]);if(d>m){m=d;k=i}}if(m>eps){keep.add(k);st.push([a,k],[k,b])}}
+    ps=ps.filter((_,i)=>keep.has(i))}
+  return ps}
+const TR={};
+const trackOf=r=>TR[r.id]=TR[r.id]||(r.track?decTrack(r.track):[]);
+function addTrack(r,p){const t=trackOf(r),l=t[t.length-1];if(p.acc<=60&&(!l||hav(l,p)*1000>Math.max(20,p.acc)))t.push({lat:p.lat,lng:p.lng})}
+function saveTrack(r){if(!TR[r.id]||!TR[r.id].length)return;TR[r.id]=simplify(TR[r.id]);r.track=encTrack(TR[r.id])}
+/* Con la ruta en curso: la llegada al cliente se marca sola al estar a menos de 150 m, y la ubicación con el recorrido
+   queda en la ruta cada 3 minutos. Para el mapa en vivo se manda aparte, cada 10 segundos (sendPos) */
+let livePos=null,liveQ=[];
+function onPos(p){const now=Date.now();p.t=Math.min(p.t||now,now);
+  if(p.acc>3000||(p.acc>150&&livePos&&now-livePos.t<30000))return; // una lectura imprecisa solo sirve si no hay otra
+  livePos=p;const u=liveQ[liveQ.length-1];if(!u||p.t-u.t>=8000||(p.t>u.t&&hav(u,p)>0.01)){liveQ.push(p);if(liveQ.length>200)liveQ.shift()}
+  if(p.acc>150)return;
+  let ch=false;
+  for(const r of myRoutes()){addTrack(r,p);
     for(const s of r.stops)if(s.status==='Pendiente'&&!s.llegada&&hasC(s)&&hav(s,p)<0.15){s.llegada=now;s.llegadaAuto=true;ch=true;toast('Llegada registrada: '+s.cliente)}
-    if(!r.pos||now-r.pos.t>180000){r.pos={lat:p.lat,lng:p.lng,acc:p.acc,t:now};ch=true}}
+    if(!r.pos||now-r.pos.t>180000){r.pos={lat:p.lat,lng:p.lng,acc:p.acc,t:now};saveTrack(r);ch=true}}
   if(ch){save();needRender=true}}
+/* Pantalla encendida mientras hay ruta: con la pantalla apagada el teléfono no deja enviar la ubicación */
+let wl=null;
+async function wake(on){
+  if(!on){if(wl){wl.release().catch(()=>{});wl=null}return}
+  if(wl||!navigator.wakeLock||document.hidden)return;
+  try{const l=wl=await navigator.wakeLock.request('screen');l.addEventListener('release',()=>{if(wl===l)wl=null})}catch(e){wl=null}}
 let posBusy=false;
 async function sendPos(){
-  if(posBusy||document.hidden||!connected()||SY.venc||rolOfi())return;
-  const ids=myRoutes().map(r=>r.id);if(!ids.length)return;
+  if(document.hidden||!connected()||SY.venc)return;
+  const ids=myRoutes().map(r=>r.id);wake(ids.length>0);if(!ids.length){liveQ=[];return}
+  if(posBusy)return;
   posBusy=true;
   try{
-    // con el vehículo parado el teléfono puede no avisar: se le pregunta
-    if(!livePos||Date.now()-livePos.t>20000)onPos(await getPos1(true,10000,10000));
-    const edad=livePos?Date.now()-livePos.t:Infinity;
-    if(edad<60000)await api({a:'pos',ids,lat:livePos.lat,lng:livePos.lng,acc:livePos.acc,edad})}
-  catch(e){} // sin señal o sin GPS: se intenta en 15 segundos
+    trackGps(true);
+    // con el vehículo parado el teléfono puede no avisar: se le pregunta; si el GPS no responde, por la red
+    if(!livePos||Date.now()-livePos.t>12000){
+      try{onPos(await getPos1(true,8000,8000));gpsErr=''}
+      catch(e){if(e&&e.code===1)gpsErr='gps';else try{onPos(await getPos1(false,8000,30000))}catch(x){}}}
+    const now=Date.now(),q=liveQ.filter(x=>now-x.t<1800000).slice(-60);
+    if(!q.length&&livePos&&now-livePos.t<60000)q.push(livePos);
+    if(q.length||gpsErr){
+      await api({a:'pos',ids,e:q.length?'':gpsErr,pts:q.map(x=>[x.lat,x.lng,now-x.t,x.acc])});
+      if(q.length){const u=q[q.length-1].t;liveQ=liveQ.filter(x=>x.t>u)}}} // sin señal, los puntos esperan y se mandan después
+  catch(e){}
   finally{posBusy=false}}
+/* Al apagar la pantalla o cambiar de app se avisa a la oficina; al volver, se manda la ubicación de inmediato */
+document.addEventListener('visibilitychange',()=>{
+  const ids=connected()&&!SY.venc?myRoutes().map(r=>r.id):[];if(!ids.length)return;
+  if(document.hidden){try{navigator.sendBeacon(SY.url,JSON.stringify({a:'pos',ids,e:'oculta',pts:[],k:SY.k}))}catch(e){}}
+  else{trackGps(false);trackGps(true);sendPos()}});
 /* Oficina: ubicaciones recibidas. Van aparte de la ruta para no marcarla como modificada. */
 let POS={};
-const posR=r=>{const v=POS[r.id];return v&&(!r.pos||v.t>r.pos.t)?v:r.pos};
+function recvPos(o){if(!isObj(o))return;const n={};
+  for(const[k,v]of Object.entries(o)){if(!isObj(v))continue;cleanNums(v,['lat','lng','acc','t','te']);
+    const viejo=(POS[k]&&POS[k].tr)||[],ult=viejo.length?viejo[viejo.length-1].t:0;
+    const tr=(Array.isArray(v.tr)?v.tr:[]).filter(Array.isArray).map(x=>({lat:numOr(x[0]),lng:numOr(x[1]),t:numOr(x[2])})).filter(x=>hasC(x)&&x.t);
+    n[k]={...v,tr:[...viejo,...tr.filter(x=>x.t>ult)].slice(-1500)}}
+  POS={...POS,...n}}
+const posR=r=>{const v=POS[r.id];return v&&hasC(v)&&(!r.pos||v.t>r.pos.t)?v:r.pos};
+/* Por qué se mueve o no el marcador de un piloto */
+function posEst(r){const v=POS[r.id],p=posR(r);
+  if(v&&v.e==='oculta'&&v.te>=(v.t||0))return{on:false,txt:`pantalla apagada o en otra app desde ${fmtT(v.te)}`};
+  if(v&&v.e==='gps')return{on:false,txt:'su teléfono tiene bloqueada la ubicación'};
+  if(p&&Date.now()-p.t<75000)return{on:true,txt:'en vivo'};
+  return{on:false,txt:p?`sin señal, última ${ago(p.t)}`:'su teléfono aún no envía ubicación'}}
 const freshPos=(ms=120000)=>lastPos&&Date.now()-lastPos.t<ms?lastPos:null;
 /* Solo el teléfono del piloto (el que inicia la ruta o registra entregas) sigue la ubicación; la oficina no */
 const setDriver=on=>{try{on?localStorage.setItem('rutasPiloto','1'):localStorage.removeItem('rutasPiloto')}catch(e){}};
 const isDriver=()=>{try{return localStorage.getItem('rutasPiloto')==='1'}catch(e){return false}};
 
 /* ============ router ============ */
-let map=null,board=null,boardView=null; // board: marcadores del mapa en vivo; boardView: dónde lo dejó el usuario
+let map=null,board=null; // board: estado del mapa en vivo del tablero
 /* ============ usuarios: enlace de pilotos y enlace de oficina ============ */
 /* El enlace define el acceso. Cada piloto tiene el suyo: el servidor sabe quién es (SY.yo) y solo le manda sus rutas.
    Con el enlace antiguo, compartido, el piloto elige su nombre. Con la clave de oficina se ve todo (PIN opcional). */
@@ -477,13 +533,11 @@ $('#userB').onclick=async()=>{if(SY.yo)return;if(await ask('Cerrar sesión',`Sal
 function go(){
   const h=location.hash.slice(1)||(isOfi()?'tablero':'rutas');
   updUser();
-  if(!logged()){document.querySelectorAll('nav a').forEach(a=>a.classList.remove('on'));if(map){map.remove();map=null}viewLogin();return}
+  if(!logged()){document.querySelectorAll('nav a').forEach(a=>a.classList.remove('on'));board=null;if(map){map.remove();map=null}viewLogin();return}
   if(!isOfi()&&(h==='ajustes'||h==='tablero')){location.hash='rutas';return}
   document.querySelectorAll('nav a').forEach(a=>a.classList.toggle('on',h===a.dataset.v||(h.startsWith('ruta-')&&a.dataset.v==='rutas')));
-  if(map&&board?.moved)boardView={c:map.getCenter(),z:map.getZoom()};
-  board=null;if(h!=='tablero')boardView=null;
-  if(map){map.remove();map=null}
-  trackGps(isDriver()&&S.routes.some(x=>x.status==='En ruta'));
+  if(!(h==='tablero'&&board&&$('#mapBox'))){board=null;if(map){map.remove();map=null}}
+  trackGps(myRoutes().length>0);
   if(h.startsWith('ruta-'))viewRoute(h.slice(5));
   else if(h==='reporte')viewReport();
   else if(h==='tablero')viewBoard();
@@ -1200,7 +1254,7 @@ app.addEventListener('click',async e=>{
     if(pend.length&&!await ask('Clientes pendientes',`${pend.length} cliente(s) siguen pendientes y quedarán como “No entregado”.`,'Continuar'))break;
     const km=await askKm(`Finalizar ruta ${r.id}`,`KM entrada · ${r.placa}`,r.kmSalida,`KM salida: ${fmtKm(r.kmSalida)}`);if(km==null)break;
     pend.forEach(x=>{x.status='No entregado';x.motivo=x.motivo||'Sin visitar';x.entregado=Date.now()});
-    r.kmEntrada=km;r.finalizado=Date.now();r.status='Finalizada';save();toast(`Ruta finalizada: ${fmtKm(kmRec(r))} km en ${dur(tRuta(r))} h`);viewRoute(r.id);break}
+    r.kmEntrada=km;r.finalizado=Date.now();r.status='Finalizada';if(livePos&&TR[r.id]){addTrack(r,livePos);saveTrack(r)}save();toast(`Ruta finalizada: ${fmtKm(kmRec(r))} km en ${dur(tRuta(r))} h`);viewRoute(r.id);break}
   case 'export-route':exportRoute(r);break;
   }
 });
@@ -1213,7 +1267,7 @@ function viewBoard(){
   const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:null;
   const tEnt=avg(vis.flatMap(r=>r.stops.filter(s=>s.status==='Entregado'&&s.entregado&&r.enRuta).map(s=>s.entregado-r.enRuta)));
   const tSvc=avg(st.filter(s=>s.status==='Entregado'&&s.llegada&&s.entregado).map(s=>s.entregado-s.llegada));
-  app.innerHTML=`<section class="hero"><div class="in"><h1>Tablero del día</h1><p class="mut" style="margin:4px 0 0">${fmtDate(t)} · se actualiza solo cada 15 segundos</p>
+  const top=`<section class="hero"><div class="in"><h1>Tablero del día</h1><p class="mut" style="margin:4px 0 0">${fmtDate(t)} · se actualiza solo</p>
     <div class="kpis">
       <div class="kpi"><div class="num">${hoy.length}</div><small>rutas hoy</small></div>
       <div class="kpi"><div class="num">${enr.length}</div><small>pilotos en ruta</small></div>
@@ -1225,11 +1279,8 @@ function viewBoard(){
       <div class="kpi"><div class="num">${fmtKm(hoy.reduce((a,r)=>a+(kmRec(r)||0),0))}</div><small>km recorridos</small></div>
       <div class="kpi"><div class="num" style="font-size:clamp(20px,3.6vw,30px)">${fmtMoney(cost)}</div><small>combustible (rutas finalizadas)</small></div>
     </div></div></section>
-  <div id="bAl"></div>
-  <h2>Mapa en vivo</h2>
-  <p class="mut" style="margin-top:-6px;font-size:14px">Naranja: última ubicación de cada piloto (cada 15 segundos mientras tiene la app abierta en pantalla). Números: clientes pendientes.</p>
-  <div id="map"></div>
-  <h2>Seguimiento de rutas de hoy · ${vis.filter(r=>r.enRuta).length}</h2>
+  <div id="bAl"></div>`;
+  const bot=`<h2>Seguimiento de rutas de hoy · ${vis.filter(r=>r.enRuta).length}</h2>
   <p class="mut" style="margin-top:-6px;font-size:14px">Debajo de cada ruta: la hora de llegada y de entrega en cada cliente.</p>
   <div class="scroll"><table><thead><tr><th>Viaje</th><th>Piloto</th><th>Placa</th><th>Estado</th><th>Avance</th><th>Siguiente cliente</th><th>Salió</th><th>Última llegada</th><th>Última entrega</th><th>Finalizado</th><th>Tiempo</th><th>Última ubicación</th></tr></thead><tbody>
   ${vis.filter(r=>r.enRuta).sort((a,b)=>(a.status==='En ruta'?0:1)-(b.status==='En ruta'?0:1)||(b.enRuta-a.enRuta)).map(r=>{const nx=r.stops.find(s=>s.status==='Pendiente'),mx=a=>a.length?Math.max(...a):null;
@@ -1240,39 +1291,134 @@ function viewBoard(){
   </tbody></table></div>
   <h2>Hoy por piloto</h2>
   ${perfTable(hoy)}`;
-  board={ids:vis.map(r=>r.id),drv:{},ll:[],moved:!!boardView};updBoard();
-  const el=$('#map');
-  if(!window.L){el.innerHTML='<p class="mut" style="padding:16px">El mapa necesita conexión a internet.</p>';el.style.height='auto';return}
-  map=L.map(el,{scrollWheelZoom:false});
+  // al actualizar los datos el mapa no se vuelve a dibujar: solo cambia lo de arriba y lo de abajo
+  if(board&&$('#mapBox')){$('#bTop').innerHTML=top;$('#bBot').innerHTML=bot;board.al=null;board.ids=vis.map(r=>r.id);updBoard();return}
+  app.innerHTML=`<div id="bTop">${top}</div>
+  <h2>Mapa en vivo</h2>
+  <div id="mapBox"><p id="mSt" class="mut" role="status"></p><div id="mCh" class="mch"></div>
+    <div id="map"></div><div id="mapT" hidden></div>
+    <p class="mut" style="font-size:14px;margin:8px 0 0">Línea de color: recorrido de cada piloto (punteada si solo une los puntos registrados). Verde: entregado. Rojo: no entregado. Negro: pendiente. Gris: otros clientes con ubicación guardada. B: bodega.</p></div>
+  <div id="bBot">${bot}</div>`;
+  board={ids:vis.map(r=>r.id),drv:{},sig:'',fol:'all',traf:false};
+  const el=$('#map'),bd=board;
+  if(!window.L){el.innerHTML='<p class="mut" style="padding:16px">El mapa necesita conexión a internet.</p>';el.style.height='auto';updBoard();return}
+  map=L.map(el,{scrollWheelZoom:false}).setView(hasC(S.base)?[S.base.lat,S.base.lng]:[14.54,-91.68],13);
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
-  const ll=board.ll,bd=board;
-  for(const ev of['pointerdown','keydown'])el.addEventListener(ev,()=>{bd.moved=true}); // si lo mueves, se queda donde lo dejaste
-  if(hasC(S.base)){const b=[S.base.lat,S.base.lng];ll.push(b);L.marker(b,{icon:L.divIcon({className:'pin base',html:'B',iconSize:[30,30]})}).addTo(map).bindPopup(esc(S.base.name||'Bodega'))}
-  enr.forEach(r=>{r.stops.forEach((s,i)=>{if(s.status!=='Pendiente'||!hasC(s))return;const p=[s.lat,s.lng];ll.push(p);
-      L.marker(p,{icon:L.divIcon({className:'pin',html:String(i+1),iconSize:[30,30]})}).addTo(map).bindPopup(`<b>${esc(s.cliente)}</b><br>${esc(r.id)} · ${esc(r.piloto)}`)});
-  });
-  if(boardView)map.setView(boardView.c,boardView.z);
-  updBoard(true);
+  bd.pts=L.layerGroup().addTo(map);
+  // si mueves el mapa, se queda donde lo dejaste hasta que toques "Ver todos" o un piloto
+  map.on('dragstart',()=>{bd.fol=null;mapChips()});
+  el.addEventListener('pointerdown',e=>{if(bd.fol==='all'&&e.target.closest('.leaflet-control-zoom')){bd.fol=null;mapChips()}},true);
+  $('#mCh').onclick=e=>{const b=e.target.closest('button');if(!b)return;
+    if(b.dataset.t!=null)bd.traf=!bd.traf;else bd.fol=b.dataset.f;
+    $('#map').hidden=bd.traf;$('#mapT').hidden=!bd.traf;if(!bd.traf)map.invalidateSize();
+    mapChips();mapView(true)};
+  updBoard();mapView(true);liveTick();
 }
-/* Lo que cambia cada 15 segundos en el tablero, sin volver a dibujarlo: alertas, marcadores de pilotos y su hora */
-function updBoard(first){
+/* ---------- mapa del tablero ---------- */
+const COL=['#d9480f','#1c6dd0','#7a3fc4','#b02a7b','#0b7285','#8a4b08','#3b4cca','#5c5f0a'];
+const boardRoutes=()=>S.routes.filter(r=>board.ids.includes(r.id));
+const colR=r=>COL[Math.max(0,board.ids.indexOf(r.id))%COL.length];
+const stopPt=s=>s.status!=='Pendiente'&&hasC(s.coord)?s.coord:hasC(s)?s:(c=>hasC(c)?c:null)(findClient(s.codigo,s.cliente));
+const latlng=p=>[p.lat,p.lng];
+function mapChips(){
+  const b=board,box=$('#mCh');if(!b||!box)return;
+  const rs=boardRoutes().filter(r=>r.enRuta).sort((x,y)=>(x.status==='En ruta'?0:1)-(y.status==='En ruta'?0:1)||y.enRuta-x.enRuta);
+  const h=`<button type="button" data-f="all" aria-pressed="${b.fol==='all'}">Ver todos</button>${rs.map(r=>`<button type="button" data-f="${esc(r.id)}" aria-pressed="${b.fol===r.id}"><i style="background:${colR(r)}"></i>${esc(r.piloto||r.id)}${r.status==='En ruta'?'':' · '+esc(r.id)+' ✓'}</button>`).join('')}<button type="button" data-t aria-pressed="${b.traf}">🚦 Tráfico</button>`;
+  if(b.ch!==h){b.ch=h;box.innerHTML=h}}
+/* Coloca la vista: todos, o siguiendo a un piloto. force: el usuario lo acaba de pedir */
+function mapView(force){
+  const b=board;if(!b||!map)return;
+  const act=boardRoutes().filter(r=>r.status==='En ruta'&&b.drv[r.id]),r=b.fol&&b.fol!=='all'?R(b.fol):null,d=r&&b.drv[r.id];
+  if(b.traf){trafico((d||(act[0]&&b.drv[act[0].id])||{}).cur||(r&&stopPt(r.stops.find(s=>stopPt(s))||{}))||(hasC(S.base)?S.base:{lat:14.54,lng:-91.68}),force);return}
+  if(r){
+    if(d&&r.status==='En ruta'){if(force)map.setView(d.cur,Math.max(15,map.getZoom()));return} // después lo sigue el movimiento
+    if(force){const a=[...histBase(r),...r.stops.map(stopPt).filter(Boolean)];if(a.length)map.fitBounds(a.map(latlng),{padding:[40,40],maxZoom:16})}
+    return}
+  if(b.fol!=='all')return;
+  const drv=act.map(x=>b.drv[x.id].cur);
+  if(!force&&drv.every(p=>map.getBounds().contains(p)))return; // solo se reacomoda si un piloto se sale de la vista
+  const all=[...drv,...boardRoutes().flatMap(x=>x.stops.map(stopPt).filter(Boolean)),...(hasC(S.base)?[S.base]:[])].map(latlng);
+  if(all.length)map.fitBounds(all,{padding:[40,40],maxZoom:15})}
+/* Tráfico: mapa en vivo de Waze, centrado en el piloto; se recentra cuando avanza más de 700 m */
+function trafico(p,force){
+  const b=board,box=$('#mapT');if(!box)return;
+  if(b.tp&&!force&&hav(b.tp,p)<0.7)return;
+  if(b.tp&&hav(b.tp,p)<0.02&&box.firstChild)return;
+  b.tp={lat:p.lat,lng:p.lng};const a=p.lat.toFixed(5),o=p.lng.toFixed(5);
+  box.innerHTML=`<iframe title="Tráfico en vivo de Waze" src="https://embed.waze.com/es/iframe?zoom=14&lat=${a}&lon=${o}&pin=1"></iframe>
+    <a class="btn ghost" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/@?api=1&map_action=map&center=${a}%2C${o}&zoom=14&layer=traffic">Abrir tráfico en Google Maps</a>`}
+/* Recorrido guardado en la ruta. Si no hay, se unen en orden los puntos que sí quedaron registrados */
+function histBase(r){if(r.track){const t=decTrack(r.track);if(t.length>1)return t}
+  const p=r.stops.filter(s=>s.entregado&&hasC(s.coord)).map(s=>({...s.coord,t:s.entregado}));if(r.pos&&hasC(r.pos)&&r.status!=='En ruta')p.push(r.pos);
+  return p.sort((a,b)=>a.t-b.t)}
+function drawPoints(vis){
+  const g=board.pts,cl=Object.values(S.clients||{}).filter(hasC);
+  const sig=JSON.stringify([vis.map(r=>[r.id,r.status,r.piloto,r.status==='En ruta'?0:r.track||r.pos,r.stops.map(s=>[s.status,s.cliente,s.entregado,s.recibe,stopPt(s)])]),cl.map(c=>[c.lat,c.lng]),S.base]);
+  if(sig===board.sig)return;board.sig=sig;g.clearLayers();
+  const usados=vis.flatMap(r=>r.stops.map(stopPt).filter(Boolean));
+  cl.filter(c=>!usados.some(u=>hav(u,c)<0.03)).forEach(c=>L.circleMarker(latlng(c),{radius:5,color:'#fff',weight:1.5,fillColor:'#6b7280',fillOpacity:.9}).addTo(g).bindPopup(`<b>${esc(c.name)}</b><br>Cliente con ubicación guardada`));
+  if(hasC(S.base))L.marker(latlng(S.base),{icon:L.divIcon({className:'pin base',html:'B',iconSize:[30,30]})}).addTo(g).bindPopup(esc(S.base.name||'Bodega'));
+  for(const r of vis){
+    if(r.status==='Finalizada'){const h=histBase(r).map(latlng);if(h.length>1){L.polyline(h,{color:'#fff',weight:7,opacity:.8}).addTo(g);L.polyline(h,{color:colR(r),weight:4,opacity:.85,dashArray:r.track?null:'4 8'}).addTo(g).bindPopup(`<b>${esc(r.piloto)}</b> · ${esc(r.id)}<br>${fmtT(r.enRuta)} a ${fmtT(r.finalizado)}`)}}
+    r.stops.forEach((s,i)=>{const p=stopPt(s);if(!p)return;const c=s.status==='Entregado'?'ok':s.status==='No entregado'?'no':'';
+      L.marker(latlng(p),{icon:L.divIcon({className:'pin '+c,html:String(i+1),iconSize:[30,30]})}).addTo(g)
+        .bindPopup(`<b>${esc(s.cliente)}</b><br>${esc(s.status)}${s.entregado?' '+fmtT(s.entregado):''}${s.recibe?' · recibe '+esc(s.recibe):''}<br>${esc(r.id)} · ${esc(r.piloto)}`)})}}
+/* Mueve el marcador por los puntos nuevos durante unos segundos, en vez de saltar, y va dibujando el recorrido */
+const quieto=()=>document.hidden||matchMedia('(prefers-reduced-motion:reduce)').matches;
+function addHist(d,p){const u=d.hist[d.hist.length-1];if(!u||hav(u,p)>0.015){d.hist.push(p);d.bg.setLatLngs(d.hist);d.ln.setLatLngs(d.hist)}}
+function place(d,p){d.cur={lat:p.lat,lng:p.lng};d.m.setLatLng(d.cur);const u=d.hist[d.hist.length-1];d.tail.setLatLngs(u?[u,d.cur]:[]);
+  if(board&&board.fol===d.id&&!board.traf&&map)map.panTo(d.cur,{animate:false})}
+function glide(d,ms){
+  cancelAnimationFrame(d.raf);
+  const path=[d.cur,...d.rest],len=[0];for(let i=1;i<path.length;i++)len[i]=len[i-1]+hav(path[i-1],path[i]);
+  const T=len[len.length-1];
+  if(quieto()||T>5||T<0.003){d.rest.forEach(p=>addHist(d,p));d.rest=[];place(d,path[path.length-1]);return}
+  let i=1,t0=0,ant=0;
+  const f=now=>{if(!board||board.drv[d.id]!==d)return;if(!t0)t0=now;
+    if(now-ant>=40||now-t0>=ms){ant=now;const k=Math.min(1,(now-t0)/ms)*T;
+      while(i<path.length-1&&len[i]<=k){addHist(d,path[i]);d.rest.shift();i++}
+      const a=path[i-1],b=path[i],u=len[i]-len[i-1]?Math.min(1,(k-len[i-1])/(len[i]-len[i-1])):1;
+      place(d,{lat:a.lat+(b.lat-a.lat)*u,lng:a.lng+(b.lng-a.lng)*u});
+      if(k>=T){addHist(d,b);d.rest=[];return}}
+    d.raf=requestAnimationFrame(f)};
+  d.raf=requestAnimationFrame(f)}
+function moveDriver(r){
+  const p=posR(r),tr=(POS[r.id]&&POS[r.id].tr)||[];let d=board.drv[r.id];if(!hasC(p))return;
+  const e=posEst(r),html=esc(r.piloto||r.id)+(e.on?'':' ⏸'),pop=`<b>${esc(r.piloto)}</b> · ${esc(r.placa)}<br>${esc(r.id)} · ${doneStops(r)}/${r.stops.length} clientes<br>${esc(e.txt[0].toUpperCase()+e.txt.slice(1))}<br>Última ubicación ${fmtT(p.t)}`;
+  const base=()=>[...(r.track?decTrack(r.track):[]),...tr.filter(x=>x.t>(r.track&&r.pos?r.pos.t:0)&&x.t<=(d?d.seen:Infinity)&&!(d&&d.rest.includes(x)))];
+  if(!d){const c=colR(r),h=base(),ln=(o,q)=>L.polyline(o,{lineCap:'round',lineJoin:'round',...q}).addTo(map);
+    d=board.drv[r.id]={id:r.id,hist:h,rest:[],track:r.track,seen:Math.max(p.t,tr.length?tr[tr.length-1].t:0),cur:{lat:p.lat,lng:p.lng},raf:0,bg:ln(h,{color:'#fff',weight:8,opacity:.85}),ln:ln(h,{color:c,weight:5,opacity:.9}),tail:ln([],{color:c,weight:5,opacity:.9}),
+      m:L.marker(latlng(p),{zIndexOffset:1000,icon:L.divIcon({className:'pin drv',html:'',iconSize:null,iconAnchor:[16,15]})}).addTo(map).bindPopup(pop)};
+    d.m.getElement().style.background=c;place(d,d.cur)}
+  else{
+    if(r.track!==d.track){d.track=r.track;d.hist=base();d.bg.setLatLngs(d.hist);d.ln.setLatLngs(d.hist)}
+    const nuevos=tr.filter(x=>x.t>d.seen);if(p.t>d.seen&&!(nuevos.length&&nuevos[nuevos.length-1].t>=p.t))nuevos.push({lat:p.lat,lng:p.lng,t:p.t});
+    if(nuevos.length){d.seen=nuevos[nuevos.length-1].t;d.rest.push(...nuevos);glide(d,10000)}}
+  const n=d.m.getElement();if(n&&d.html!==html){d.html=html;n.innerHTML=html;n.classList.toggle('off',!e.on)}
+  d.m.setPopupContent(pop)}
+/* Lo que cambia en vivo en el tablero, sin volver a dibujarlo: alertas, pilotos, recorridos y su estado */
+function updBoard(){
   if(!board)return;
-  const vis=S.routes.filter(r=>board.ids.includes(r.id)),al=alertsFor(vis),box=$('#bAl');
+  const vis=boardRoutes(),al=alertsFor(vis),box=$('#bAl'),act=vis.filter(r=>r.status==='En ruta');
   const html=`<h2>Alertas · ${al.length}</h2>${al.map(a=>`<a class="alert ${a.lvl==='bad'?'':'warn'}" href="#ruta-${esc(a.r.id)}" style="display:block;color:inherit;text-decoration:none">${esc(a.msg)}</a>`).join('')||'<p class="mut">Sin alertas por ahora.</p>'}`;
   if(box&&board.al!==html){board.al=html;box.innerHTML=html}
-  const pts=[];
-  for(const r of vis){const p=r.status==='En ruta'?posR(r):null,td=app.querySelector(`[data-pos="${r.id}"]`);
-    if(td)td.textContent=p?ago(p.t):'—';
-    if(!map||!hasC(p))continue;
-    const ll=[p.lat,p.lng],pop=`<b>${esc(r.piloto)}</b> · ${esc(r.placa)}<br>${esc(r.id)} · ${doneStops(r)}/${r.stops.length} clientes<br>Ubicación ${ago(p.t)}`;pts.push(ll);
-    const m=board.drv[r.id];
-    if(m)m.setLatLng(ll).setPopupContent(pop);
-    else board.drv[r.id]=L.marker(ll,{zIndexOffset:1000,icon:L.divIcon({className:'pin drv',html:esc(r.piloto||r.id),iconSize:null,iconAnchor:[16,15]})}).addTo(map).bindPopup(pop)}
-  if(!map||board.moved)return;
-  if(!first&&pts.every(p=>map.getBounds().contains(p)))return; // solo se reacomoda si un piloto se sale de la vista
-  const all=[...board.ll,...pts];
-  if(!all.length)map.setView([14.54,-91.68],10);else if(all.length===1)map.setView(all[0],14);else map.fitBounds(all,{padding:[30,30]});
-}/* Rendimiento por piloto: entregas, efectividad, km, horas, combustible */
+  for(const r of act){const td=app.querySelector(`[data-pos="${r.id}"]`);if(td)td.textContent=posEst(r).txt}
+  const st=$('#mSt');if(st)st.innerHTML=act.length?`<b>${act.length} ${act.length===1?'piloto':'pilotos'} en ruta.</b> ${act.map(r=>`${esc(r.piloto||r.id)}: ${esc(posEst(r).txt)}`).join(' · ')}${liveAt?` · Actualizado ${new Date(liveAt).toLocaleTimeString('es-GT')}`:''}`
+    :'<b>Ningún piloto en ruta en este momento.</b> Se muestran las entregas y los recorridos de hoy; el mapa empieza a moverse cuando un piloto inicia su ruta.';
+  mapChips();
+  if(!map)return;
+  for(const id of Object.keys(board.drv))if(!act.some(r=>r.id===id)){const d=board.drv[id];cancelAnimationFrame(d.raf);[d.m,d.bg,d.ln,d.tail].forEach(x=>x.remove());delete board.drv[id]}
+  drawPoints(vis);act.forEach(moveDriver);mapView()}
+/* Oficina con el tablero abierto: pide solo las ubicaciones, cada 10 segundos, sin esperar a la sincronización */
+let liveBusy=false,liveAt=0;
+async function liveTick(){
+  if(liveBusy||!board||document.hidden||!connected()||!isOfi())return;
+  const act=boardRoutes().filter(r=>r.status==='En ruta');if(!act.length)return;
+  liveBusy=true;
+  try{recvPos((await api({a:'vivo',r:act.map(r=>[r.id,r.piloto])})).pos);liveAt=Date.now()}
+  catch(e){}
+  finally{liveBusy=false;updBoard()}}
+/* Rendimiento por piloto: entregas, efectividad, km, horas, combustible */
 function perfTable(rs){
   const P={};rs.forEach(r=>{const k=r.piloto||'(sin piloto)',o=P[k]=P[k]||{p:k,rutas:0,cli:0,ent:0,no:0,paq:0,km:0,ms:0,svc:0,nsvc:0,te:0,nte:0,gal:0,cost:0};
     o.rutas++;o.cli+=r.stops.length;o.paq+=paqRoute(r);o.km+=kmRec(r)||0;if(r.finalizado)o.ms+=tRuta(r);o.gal+=galRoute(r)||0;o.cost+=costRoute(r)||0;
@@ -1589,7 +1735,7 @@ function joinFromHash(){
     toast(j.rol==='oficina'?'✓ Conectado como oficina':j.piloto?'✓ Conectado. Bienvenido, '+j.piloto:'✓ Conectado. Elige tu nombre para empezar');go()}).catch(e=>toast(e.message,1))}
 let syncSt='local',syncErr='',syncAt=0,busy=false,again=false,pushT=null,needRender=false;
 async function api(body,cfg=SY){
-  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),body.data?90000:30000);
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),body.data?90000:/^(pos|vivo)$/.test(body.a)?12000:30000);
   try{
     const res=await fetch(cfg.url,{method:'POST',body:JSON.stringify({...body,k:cfg.k}),redirect:'follow',signal:ctl.signal});
     let j;try{j=await res.json()}catch(e){throw new Error('Respuesta inválida. Revisa que la URL sea la de la aplicación web y que el acceso sea “Cualquier persona”.')}
@@ -1657,7 +1803,7 @@ async function sync(){
       // clientes: se unen (ningún equipo pierde los clientes que aprendió)
       let extra=false;for(const[k,v]of Object.entries(mine)){const o=S.clients[k];if(!o){S.clients[k]=v;extra=true}else if(o.lat==null&&v.lat!=null){o.lat=v.lat;o.lng=v.lng;extra=true}}
       S.cfgUpd=upd;snapCfg=JSON.stringify(cfgObj());if(extra){S.cfgUpd=Date.now();S.cfgDirty=true;snapCfg=JSON.stringify(cfgObj());again=true}needRender=true}
-    if(isObj(p.pos)){POS={};for(const[k,v]of Object.entries(p.pos))if(isObj(v)&&hasC(cleanNums(v,['lat','lng','acc','t'])))POS[k]=v}
+    recvPos(p.pos);
     if(p.rol)setRol(p);S.since=p.now;save(true);setSync('ok');
   }catch(e){if(/^Clave incorrecta/.test(e.message)&&!SY.venc){SY.venc=true;try{localStorage.setItem(SKEY,JSON.stringify(SY))}catch(x){}needRender=true}setSync('err',e.message)}
   finally{busy=false;updSyncBadge();softRender();updBoard();if(again){again=false;setTimeout(sync,300)}}
@@ -1670,8 +1816,21 @@ function softRender(){
 $('#syncB').onclick=()=>{if(connected())sync();else location.hash='ajustes'};
 addEventListener('online',()=>sync());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
-/* Cada 30 segundos; con el tablero abierto, y para la ubicación del piloto en ruta, cada 15 */
-let tick=0;setInterval(()=>{if(document.hidden)return;tick++;sendPos();if(!busy&&(board||tick%2===0))sync()},15000);
+/* Ubicación cada 10 segundos (el teléfono la manda, el tablero la pide). Todo lo demás, cada 30, o 15 con el tablero abierto */
+let tick=0;setInterval(()=>{if(document.hidden)return;tick++;if(!busy&&(board||tick%2===0))sync()},15000);
+setInterval(()=>{sendPos();liveTick()},10000);
+/* Un equipo con la app siempre abierta se quedaba con la versión vieja: cada 10 minutos, y al volver a la app, busca la nueva.
+   Solo recarga si no hay nada a medio escribir. */
+const VER=8;let verAt=Date.now(),verNew=0;
+async function checkVer(){
+  if(document.hidden)return;
+  if(!verNew&&Date.now()-verAt>600000){verAt=Date.now();
+    try{const r=await fetch('version.txt?t='+verAt,{cache:'no-store'}),n=r.ok?parseInt(await r.text(),10):0;if(n>VER&&sessionStorage.getItem('rutasVer')!==String(n))verNew=n}catch(e){}}
+  if(!verNew||busy||posBusy||dlg.open||[...app.querySelectorAll('input,textarea')].some(i=>/checkbox|radio/.test(i.type)?i.checked!==i.defaultChecked:i.value!==i.defaultValue))return;
+  for(const r of myRoutes())saveTrack(r);save();
+  try{sessionStorage.setItem('rutasVer',String(verNew))}catch(e){return}
+  location.reload()}
+setInterval(checkVer,20000);
 setInterval(softRender,4000);
 
 /* reloj en vivo */
